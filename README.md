@@ -21,7 +21,7 @@ Un mot de passe vide est généré au hasard et écrit dans `data/comptes_test.t
 ```bash
 npm install      # une seule dépendance : web-push (chiffrement + signature VAPID)
 npm run seed    # crée la base, les comptes, importe IMPORT_FILE s'il existe
-npm start       # http://localhost:3000
+npm start       # http://localhost:5000
 npm test        # tests (calculs, concurrence, permissions, import, API, temps réel) — données fictives
 ```
 

@@ -191,6 +191,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(join(ROOT, 'data'), { recursive: true });
   const db = openDb(env('DB_PATH', join(ROOT, 'data', 'gestion.db')));
   if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) { console.log('Base vide : lancez d\'abord « npm run seed ».'); process.exit(1); }
-  const port = Number(env('PORT', 3000)), host = env('HOST', '127.0.0.1');
+  const port = Number(env('PORT', 5000)), host = env('HOST', '127.0.0.1');
   createApp(db).server.listen(port, host, () => console.log(`Application disponible sur http://${host}:${port}`));
 }
