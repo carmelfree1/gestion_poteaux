@@ -7,7 +7,7 @@ const uuid = () => crypto.randomUUID();
 const fmtTs = (t) => (t ? new Date(t).toLocaleString('fr-FR') : '—');
 const TYPES = { RAVITAILLEMENT: 'Ravitaillement', IMPLANTATION: 'Implantation', TRANSFERT: 'Transfert', PRET: 'Prêt', RETOUR_PRET: 'Retour de prêt', REGUL_TERRAIN: 'Régul. terrain', REGUL_ODOO: 'Régul. Odoo', MAJ_ODOO: 'MAJ stock Odoo', STOCK_INITIAL: 'Stock d\'ouverture', CONTREPASSATION: 'Correction (contrepassation)', REPORT_RAPPROCHEMENT: 'Report rapprochement' };
 
-let me = null, page = 'dashboard', live = false, cache = {};
+let me = null, page = 'dashboard', live = false, cache = {}, mobile = null;
 let sonOn = true;
 
 async function api(path, opt = {}) {
@@ -43,13 +43,13 @@ function connectEvents() {
   es = new EventSource('/api/events');
   es.onopen = () => { live = true; setLive(); };
   es.onerror = () => { live = false; setLive(); };
-  es.addEventListener('change', () => refreshPage());
+  es.addEventListener('change', () => (mobile ? mobile.rafraichir() : refreshPage()));
   es.addEventListener('alerte', (e) => {
     const a = JSON.parse(e.data); toast('🚨 ' + a.message, true); beep();
     if ('Notification' in window && Notification.permission === 'granted') new Notification('Stock critique – ' + a.nom, { body: a.message, silent: !sonOn });
   });
 }
-const setLive = () => { const l = $('.live'); if (l) { l.className = 'live' + (live ? '' : ' off'); l.innerHTML = `<i></i>${live ? 'Synchronisé en direct' : 'Hors ligne – reconnexion…'}`; } };
+const setLive = () => { mobile?.live(live); const l = $('.live'); if (l) { l.className = 'live' + (live ? '' : ' off'); l.innerHTML = `<i></i>${live ? 'Synchronisé en direct' : 'Hors ligne – reconnexion…'}`; } };
 let timer;
 function refreshPage() { clearTimeout(timer); timer = setTimeout(() => { if (me && ['dashboard', 'stocks', 'prets', 'alertes'].includes(page) && !document.activeElement?.closest('form')) showPage(true); }, 150); }
 
@@ -60,11 +60,39 @@ const MENU = [
   ['transferts', 'Transferts', 'transfert'], ['prets', 'Prêts et restitutions'], ['alertes', 'Alertes'],
   ['historique', 'Historique'], ['admin', 'Paramètres', 'admin'], ['super', 'Super administration', 'super'],
 ];
+// ---------- Version téléphone ----------
+// Petit écran => application mobile (barre d'onglets, saisie plein écran). ?m=0 force l'ordinateur, ?m=1 force le mobile.
+function estMobile() {
+  const q = new URLSearchParams(location.search).get('m');
+  try { if (q === '1') localStorage.setItem('vue', 'mobile'); if (q === '0') localStorage.setItem('vue', 'pc'); } catch {}
+  let pref = null; try { pref = localStorage.getItem('vue'); } catch {}
+  if (pref === 'pc') return false;
+  if (pref === 'mobile') return true;
+  return matchMedia('(max-width: 820px)').matches;
+}
+async function monterMobile() {
+  document.body.classList.add('mobile');
+  mobile ??= await import('./mobile.js');
+  mobile.monter({
+    api, toast, uuid, today, fmtTs, TYPES,
+    get me() { return me; }, get page() { return page; },
+    getSon: () => sonOn,
+    setSon: async (v) => { sonOn = v; await api('/me/prefs', { method: 'PATCH', body: { son: v } }); },
+    deconnecter: async () => { await api('/logout', { method: 'POST' }); me = null; es?.close(); render(); },
+    push: { supportPush, estIOS, installee, enregistrerSW, b64ToBytes },
+  });
+  mobile.live(live);
+}
+matchMedia('(max-width: 820px)').addEventListener('change', () => { try { if (localStorage.getItem('vue')) return; } catch {} if (me) location.reload(); });
+
 function render() {
   if (!me) return renderLogin();
+  if (estMobile()) return monterMobile();
+  document.body.classList.remove('mobile');
   const droits = new Set(me.droits);
   $('#app').innerHTML = `<div class="shell"><nav><h1><img class="marque" src="/favicon.svg" alt="" width="28" height="28"> Stocks poteaux</h1>
     ${MENU.filter((m) => !m[2] || droits.has(m[2])).map(([k, t]) => `<a data-p="${k}" class="${k === page ? 'on' : ''}"${k === page ? ' aria-current="page"' : ''}>${avec(ICONE_MENU[k], t)}</a>`).join('')}
+    <a class="vm" href="/?m=1">${ico('smartphone')}<span>Version mobile</span></a>
     <div class="u"><div class="qui">${ico('user')}<span>${esc(me.nom)}<br><small>${esc(me.role)}</small></span></div><label class="son">${ico('volume')}<input type="checkbox" id="son" ${sonOn ? 'checked' : ''}> Son des alertes</label>
     <button id="out">Déconnexion</button></div></nav><main><div class="top"><h2 id="titre"></h2><span class="live"></span></div><div id="page"></div></main></div>`;
   document.querySelectorAll('nav a').forEach((a) => (a.onclick = () => { page = a.dataset.p; render(); }));

@@ -39,6 +39,14 @@ const P = {
   alert: '<path d="M12 3.500 2.500 20h19z"/><path d="M12 10v4.500M12 17.500v.01"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  more: '<circle cx="5" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="19" cy="12" r="1.500"/>',
+  'chevron-right': '<path d="m9 6 6 6-6 6"/>',
+  'chevron-left': '<path d="m15 6-6 6 6 6"/>',
+  minus: '<path d="M5 12h14"/>',
+  home: '<path d="m3 11 9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
+  laptop: '<rect x="4" y="5" width="16" height="11" rx="1"/><path d="M2 20h20"/>',
+  toggle: '<rect x="2" y="7" width="20" height="10" rx="5"/><circle cx="16" cy="12" r="2.500"/>',
 };
 
 export const ico = (nom, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${P[nom] || ''}</svg>`;
@@ -61,6 +69,7 @@ const TITRES = [
 
 function placer(el, regles) {
   if (el.dataset.d) return; el.dataset.d = '1';
+  if (el.querySelector(':scope > svg')) return; // déjà une icône (interface mobile, gabarits explicites)
   const t = el.textContent.trim();
   const r = regles.find(([re]) => re.test(t)); if (!r) return;
   el.insertAdjacentHTML('afterbegin', ico(r[1]));

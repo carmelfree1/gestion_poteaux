@@ -40,6 +40,11 @@ Ce qui dépend de la plateforme (à vérifier sur vos appareils) :
 - Le **son** est celui du système (réglages du téléphone) : un son personnalisé n'est pas contrôlable par le web. L'option « Son des alertes » envoie la notification en silencieux pour le compte concerné.
 - Si le téléphone est éteint ou hors ligne, le service de push garde le message 1 h (TTL) puis l'abandonne.
 
+## Application mobile (installable)
+Sur petit écran (≤ 820 px), l'application s'affiche en **version mobile** : barre d'onglets (Accueil, Stocks, **+ Saisie**, Alertes, Plus), saisie plein écran avec pas +/− et aperçu du stock avant/après, listes tactiles, feuilles de confirmation, bouton Retour d'Android géré, plein écran une fois installée (menu du navigateur → « Ajouter à l'écran d'accueil »). Même serveur, mêmes comptes, mêmes droits ; toutes les fonctions de la version ordinateur y sont (stocks, saisies, prêts, historique, stock Odoo, alertes et notifications, paramètres, super administration).
+- `?m=0` force la version ordinateur, `?m=1` force la version mobile (mémorisé dans le navigateur) ; « Plus → Passer à la version ordinateur » et, côté ordinateur, « Version mobile » dans le menu.
+- Fichiers : `public/mobile.js` (écrans), `public/mobile.css` (styles).
+
 ## Importer un classeur Excel (vos données restent hors du dépôt)
 ```bash
 python tools/xlsx_to_json.py "fichier.xlsx" data/import.json   # data/import.json est ignoré par git
