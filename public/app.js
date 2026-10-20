@@ -1,5 +1,5 @@
 import { ico, avec, demarrerDecoration } from './icons.js';
-const ICONE_MENU = { dashboard: 'dashboard', stocks: 'package', odoo: 'refresh', implantations: 'pin', ravitaillements: 'truck', transferts: 'swap', prets: 'undo', alertes: 'bell', historique: 'history', admin: 'sliders', super: 'shield' };
+const ICONE_MENU = { dashboard: 'dashboard', stocks: 'package', odoo: 'refresh', implantations: 'pin', ravitaillements: 'truck', transferts: 'swap', prets: 'undo', alertes: 'bell', historique: 'history', admin: 'sliders', import: 'database', super: 'shield' };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -58,7 +58,7 @@ const MENU = [
   ['dashboard', 'Tableau de bord'], ['stocks', 'Stocks prestataires'], ['odoo', 'Mise à jour du stock Odoo', 'odoo_ref'],
   ['implantations', 'Implantations journalières', 'implantation'], ['ravitaillements', 'Ravitaillements', 'ravitaillement'],
   ['transferts', 'Transferts', 'transfert'], ['prets', 'Prêts et restitutions'], ['alertes', 'Alertes'],
-  ['historique', 'Historique'], ['admin', 'Paramètres', 'admin'], ['super', 'Super administration', 'super'],
+  ['historique', 'Historique'], ['admin', 'Paramètres', 'admin'], ['import', 'Import Excel', 'admin'], ['super', 'Super administration', 'super'],
 ];
 // ---------- Version téléphone ----------
 // Petit écran => application mobile (barre d'onglets, saisie plein écran). ?m=0 force l'ordinateur, ?m=1 force le mobile.
@@ -334,9 +334,10 @@ const PAGES = {
     $('#pf').onsubmit = async (e) => { e.preventDefault(); try { await api('/parametres', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Paramètres enregistrés.'); } catch (er) { $('#pe').textContent = er.message; } };
   },
 
+  async import(el) { pageImportExcel(el); },
   async super(el) {
     const tab = cache.superTab || 'comptes';
-    el.innerHTML = `<div class="filters" id="tabs">${[['comptes', 'users', 'Comptes'], ['prestataires', 'building', 'Prestataires'], ['sessions', 'monitor', 'Sessions actives'], ['connexions', 'lock', 'Audit des connexions'], ['actions', 'file', 'Journal des actions'], ['import', 'database', 'Import Excel']]
+    el.innerHTML = `<div class="filters" id="tabs">${[['comptes', 'users', 'Comptes'], ['prestataires', 'building', 'Prestataires'], ['sessions', 'monitor', 'Sessions actives'], ['connexions', 'lock', 'Audit des connexions'], ['actions', 'file', 'Journal des actions']]
       .map(([k, i, t]) => `<button data-t="${k}" class="${k === tab ? 'pri' : ''}">${ico(i)}${t}</button>`).join('')}</div><div id="sp"></div>`;
     el.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { cache.superTab = b.dataset.t; PAGES.super(el); }));
     const sp = $('#sp'), roles = ['super_admin', 'admin'];
@@ -370,8 +371,6 @@ const PAGES = {
         $('#cl').innerHTML = table(['Date', 'Événement', 'E-mail', 'Utilisateur', 'Adresse IP', 'Appareil', 'Détail'],
           c.map((x) => [fmtTs(x.ts), `<span class="tag ${x.evenement === 'CONNEXION' || x.evenement === 'DECONNEXION' ? 'CONFORME' : x.evenement === 'ECHEC' || x.evenement === 'BLOQUE' ? 'CRITIQUE' : 'VIGILANCE'}">${x.evenement}</span>`, esc(x.email), esc(x.user_nom || ''), esc(x.ip), `<small>${esc(x.appareil)}</small>`, esc(x.detail || '')]), 'Aucun événement.'); };
       $('#cf').oninput = load; await load();
-    } else if (tab === 'import') {
-      pageImportExcel(sp);
     } else {
       const a = await api('/audit/actions');
       sp.innerHTML = table(['Date', 'Utilisateur', 'Action', 'Détail'], a.map((x) => [fmtTs(x.ts), esc(x.user_nom || ''), esc(x.action), `<small>${esc(x.detail)}</small>`]), 'Aucune action.');

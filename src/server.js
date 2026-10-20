@@ -165,7 +165,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     }
     need(user, 'lire');
     if (importXlsx && m === 'POST') {
-      need(user, 'super');
+      need(user, '*'); // administrateurs et super administrateur
       const tampon = await readRaw(req, LIMITES_XLSX.archive);
       let data;
       try { data = analyserClasseur(tampon); } catch (e) { throw new AppError('IMPORT', e.message, 400); }

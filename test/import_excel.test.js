@@ -56,7 +56,7 @@ test('API : aperçu sans écriture, import, ré-import sans doublon, droits et t
     const sup = await connecte('super@local.test', 'motdepasse-super'), adm = await connecte('admin@local.test', 'motdepasse-admin');
 
     assert.equal((await fetch(base + '/api/import/excel?mode=apercu', { method: 'POST', headers: { 'Content-Type': TYPE }, body: XLSX })).status, 401);
-    assert.equal((await envoyer(adm, 'apercu')).status, 403, 'un admin simple ne peut pas importer');
+    assert.equal((await envoyer(adm, 'apercu')).status, 200, 'un admin peut analyser un classeur');
     assert.ok([400, 415].includes((await envoyer(sup, 'apercu', XLSX, 'application/json')).status), 'un envoi en JSON est refusé');
     assert.equal((await envoyer(sup, 'apercu', XLSX, 'text/plain')).status, 415);
     const faux = await envoyer(sup, 'apercu', Buffer.from('pas un excel'));
@@ -70,7 +70,7 @@ test('API : aperçu sans écriture, import, ré-import sans doublon, droits et t
     assert.equal(ap.data.mouvements.find((m) => m.ligne === 13).statut, 'doublon_fichier');
     assert.equal(await total(), avant, "l'aperçu n'écrit rien");
 
-    const im = await envoyer(sup, 'importer');
+    const im = await envoyer(adm, 'importer'); // l'import par un admin simple est tracé à son nom
     assert.equal(im.status, 200);
     assert.equal(im.data.resume.importees, 4); assert.equal(im.data.resume.stocks_initiaux, 3); // ALPHA 10, BETA 0 (opération sans ligne) et DELTA 5
     assert.equal(im.data.resume.prestataires, 3);
@@ -78,7 +78,8 @@ test('API : aperçu sans écriture, import, ré-import sans doublon, droits et t
     assert.deepEqual(stocks, { ALPHA: 60, BETA: 50, DELTA: 5 }); // 10+100-20-30 ; 50 ; 5
     assert.equal(Number((await db.get("SELECT SUM(delta) s FROM lignes WHERE scope='ODOO'")).s ?? 0), 0, 'source externe : stock Odoo non déduit');
     assert.equal((await db.get("SELECT valeur FROM refs_odoo ORDER BY id DESC LIMIT 1")).valeur, 200);
-    assert.equal((await db.get("SELECT user_id, action FROM audit WHERE action='IMPORT_EXCEL'")).action, 'IMPORT_EXCEL');
+    const trace = await db.get("SELECT u.email, a.action FROM audit a JOIN users u ON u.id=a.user_id WHERE a.action='IMPORT_EXCEL'");
+    assert.equal(trace.email, 'admin@local.test');
     assert.match((await db.get("SELECT commentaire FROM ops WHERE commentaire LIKE '%=B7%'")).commentaire, /^=B7/); // texte conservé tel quel (neutralisé à l'export CSV)
 
     // Ré-import du même fichier : rien de nouveau
