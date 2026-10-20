@@ -1,0 +1,38 @@
+{
+ "prestataires": [
+  {
+   "nom": "PRESTA A",
+   "stock_initial": 10
+  },
+  {
+   "nom": "PRESTA B",
+   "stock_initial": 100
+  },
+  {
+   "nom": "PRESTA C",
+   "stock_initial": 8
+  }
+ ],
+ "odoo": {
+  "valeur": 120,
+  "date_releve": "2026-01-15"
+ },
+ "mouvements": [
+  {
+   "ligne": 5,
+   "date": "2026-01-15",
+   "prestataire": "PRESTA A",
+   "type": "RAVITAILLEMENT",
+   "quantite": 50,
+   "commentaire": "RAS"
+  },
+  {
+   "ligne": 6,
+   "date": "2026-01-15",
+   "prestataire": "PRESTA B",
+   "type": "RAVITAILLEMENT",
+   "quantite": 200,
+   "commentaire": "RAS"
+  }
+ ]
+}

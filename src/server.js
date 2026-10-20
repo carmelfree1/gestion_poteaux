@@ -1,0 +1,185 @@
+import http from 'node:http';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { extname, join, normalize, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { env } from './env.js';
+import { openDb } from './db.js';
+import { createService, AppError, checkPassword, can } from './service.js';
+import { createPush } from './push.js';
+import { creerComptes } from './seed.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC = join(ROOT, 'public');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+const SESSION_MS = Number(env('SESSION_HOURS', 12)) * 3600 * 1000;
+
+export function pushDepuisEnv() {
+  return {
+    publicKey: env('VAPID_PUBLIC_KEY'), privateKey: env('VAPID_PRIVATE_KEY'), subject: env('VAPID_SUBJECT'),
+    ...(env('PUSH_ALLOWED_HOSTS') ? { allowedHosts: env('PUSH_ALLOWED_HOSTS').split(',').map((h) => h.trim()) } : {}),
+    allowHttp: env('PUSH_ALLOW_HTTP') === '1',
+  };
+}
+
+export function createApp(db, { pushOptions = pushDepuisEnv() } = {}) {
+  const push = createPush(db, pushOptions);
+  const clients = new Set(); // flux SSE ouverts : { res, user }
+  const notify = (evt) => {
+    let n = 0;
+    for (const c of clients) {
+      if (evt.type === 'alerte' && !c.user.alertes) continue; // destinataires configures
+      c.res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.alerte ?? {})}\n\n`);
+      n++;
+    }
+    return n;
+  };
+  const svc = createService(db, { notify, onAlert: (a) => push.envoyerAlerte(a) });
+  const tentatives = new Map(); // limitation simple des essais de connexion
+
+  const userFromReq = (req) => {
+    const m = /(?:^|;\s*)sid=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '');
+    if (!m) return null;
+    const s = db.prepare('SELECT s.*, u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.actif=1').get(m[1], Date.now());
+    return s ? { id: s.user_id, nom: s.nom, email: s.email, role: s.role, son: s.son, alertes: s.alertes, token: m[1] } : null;
+  };
+  const readBody = (req) => new Promise((ok, ko) => {
+    let d = ''; req.on('data', (c) => { d += c; if (d.length > 1e6) { ko(new AppError('TAILLE', 'Requête trop grande.', 413)); req.destroy(); } });
+    req.on('end', () => { try { ok(d ? JSON.parse(d) : {}); } catch { ko(new AppError('JSON', 'Corps JSON invalide.')); } });
+  });
+  const send = (res, code, body, headers = {}) => {
+    const isStr = typeof body === 'string';
+    res.writeHead(code, { 'Content-Type': isStr ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
+    res.end(isStr ? body : JSON.stringify(body));
+  };
+  const csv = (rows) => '﻿' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\n');
+
+  async function api(req, res, url) {
+    const path = url.pathname, m = req.method, q = Object.fromEntries(url.searchParams);
+    if (path === '/api/login' && m === 'POST') {
+      const b = await readBody(req);
+      const ip = req.socket.remoteAddress, appareil = req.headers['user-agent'], email = String(b.email || '').toLowerCase().slice(0, 200);
+      const t = tentatives.get(ip) ?? { n: 0, until: 0 };
+      if (t.until > Date.now()) { svc.logConnexion('BLOQUE', { email, ip, appareil, detail: 'trop de tentatives' }); throw new AppError('TROP_ESSAIS', 'Trop de tentatives. Réessayez dans une minute.', 429); }
+      const u = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+      if (!u || !u.actif || !checkPassword(String(b.mot_de_passe || ''), u.pass_hash)) {
+        t.n++; if (t.n >= 5) { t.n = 0; t.until = Date.now() + 60000; } tentatives.set(ip, t);
+        svc.logConnexion('ECHEC', { email, user_id: u?.id, ip, appareil, detail: !u ? 'compte inconnu' : !u.actif ? 'compte désactivé' : 'mot de passe incorrect' });
+        throw new AppError('IDENTIFIANTS', 'E-mail ou mot de passe incorrect.', 401);
+      }
+      tentatives.delete(ip);
+      svc.logConnexion('CONNEXION', { email, user_id: u.id, ip, appareil });
+      const token = randomBytes(32).toString('base64url');
+      db.prepare('INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)').run(token, u.id, Date.now() + SESSION_MS);
+      return send(res, 200, { ok: true }, { 'Set-Cookie': `sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}` });
+    }
+    const user = userFromReq(req);
+    if (!user) throw new AppError('NON_CONNECTE', 'Connexion requise.', 401);
+    if (m !== 'GET' && !(req.headers['content-type'] || '').startsWith('application/json') && path !== '/api/logout')
+      throw new AppError('CSRF', 'Type de contenu invalide.', 415);
+
+    if (path === '/api/logout' && m === 'POST') {
+      db.prepare('DELETE FROM sessions WHERE token=?').run(user.token);
+      svc.logConnexion('DECONNEXION', { email: user.email, user_id: user.id, ip: req.socket.remoteAddress, appareil: req.headers['user-agent'] });
+      return send(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+    }
+    if (path === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write('retry: 2000\n\n');
+      const c = { res, user }; clients.add(c);
+      const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+      req.on('close', () => { clearInterval(ping); clients.delete(c); });
+      return;
+    }
+    if (path === '/api/me') return send(res, 200, { ...user, token: undefined, droits: ['odoo_ref', 'ravitaillement', 'implantation', 'transfert', 'pret', 'retour', 'regul_terrain', 'regul_odoo', 'admin', 'super'].filter((p) => can(user, p === 'admin' ? '*' : p)) });
+    if (path === '/api/me/prefs' && m === 'PATCH') {
+      const b = await readBody(req);
+      db.prepare('UPDATE users SET son=? WHERE id=?').run(b.son ? 1 : 0, user.id);
+      return send(res, 200, { ok: true });
+    }
+    need(user, 'lire');
+    if (path === '/api/push/cle') return send(res, 200, { configure: push.configured, cle: push.publicKey });
+    if (path === '/api/push/appareils') return send(res, 200, push.appareils(user.id));
+    if (path === '/api/push/envois') { need(user, 'super'); return send(res, 200, push.envois()); }
+    if (path === '/api/dashboard') return send(res, 200, svc.dashboard());
+    if (path === '/api/stocks') return send(res, 200, svc.stocks());
+    if (path === '/api/prestataires' && m === 'GET') return send(res, 200, db.prepare('SELECT * FROM prestataires ORDER BY nom').all());
+    if (path === '/api/historique') return send(res, 200, svc.history(q));
+    if (path === '/api/prets') return send(res, 200, svc.listPrets());
+    if (path === '/api/alertes') return send(res, 200, svc.listAlertes());
+    if (path === '/api/odoo/refs') return send(res, 200, svc.listRefs());
+    if (path === '/api/verif') return send(res, 200, svc.verifier());
+    if (path === '/api/utilisateurs' && m === 'GET') return send(res, 200, svc.listUtilisateurs(user));
+    if (path === '/api/audit/connexions') return send(res, 200, svc.listConnexions(user, q));
+    if (path === '/api/audit/actions') return send(res, 200, svc.listAudit(user, q));
+    if (path === '/api/audit/sessions') return send(res, 200, svc.listSessions(user));
+    if (path === '/api/parametres' && m === 'GET') return send(res, 200, { ...svc.seuils(), odoo_terrain_distincts: svc.param('odoo_terrain_distincts') });
+    if (path === '/api/export/historique.csv') {
+      need(user, '*');
+      const rows = [['id', 'date', 'horodatage', 'type', 'statut', 'prestataire', 'portee', 'variation', 'avant', 'apres', 'utilisateur', 'commentaire', 'reference']];
+      for (const o of svc.history({ ...q, limit: 1000 })) for (const l of o.lignes.length ? o.lignes : [{}])
+        rows.push([o.id, o.date_op, o.ts, o.type, o.statut, l.prestataire, l.scope, l.delta, l.avant, l.apres, o.user_nom, o.commentaire, o.reference_doc]);
+      return send(res, 200, csv(rows), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="historique.csv"' });
+    }
+    if (path === '/api/export/stocks.csv') {
+      need(user, '*');
+      return send(res, 200, csv([['prestataire', 'stock', 'etat', 'dernier_ravitaillement'], ...svc.stocks().map((s) => [s.nom, s.stock, s.etat, s.dernier_ravitaillement])]),
+        { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="stocks.csv"' });
+    }
+
+    if (m === 'POST' || m === 'PATCH' || m === 'PUT') {
+      const b = await readBody(req);
+      let r;
+      if (path === '/api/ravitaillements') r = svc.ravitaillement(user, b);
+      else if (path === '/api/implantations') r = svc.implantation(user, b);
+      else if (path === '/api/transferts') r = svc.transfert(user, b);
+      else if (path === '/api/prets') r = svc.pret(user, b);
+      else if (path === '/api/regularisations') r = svc.regularisation(user, b);
+      else if (path === '/api/odoo') r = svc.majOdoo(user, b);
+      else if (path === '/api/utilisateurs') r = svc.creerUtilisateur(user, b);
+      else if (path === '/api/prestataires') r = svc.ajouterPrestataire(user, b.nom);
+      else if (path === '/api/parametres') r = svc.majParams(user, b);
+      else if (path === '/api/push/abonner') r = push.abonner(user, b.subscription, req.headers['user-agent']);
+      else if (path === '/api/push/desabonner') r = push.desabonner(user, b.endpoint);
+      else if (path === '/api/push/test') r = await push.tester(user);
+      else if (path === '/api/alertes/test') {
+        need(user, '*'); r = { livre_a: notify({ type: 'alerte', alerte: { id: 0, nom: 'TEST', stock: 0, message: 'TEST – notification de test du système d\'alertes.' } }) };
+      } else {
+        let mm;
+        if ((mm = /^\/api\/prets\/(\d+)\/retour$/.exec(path))) r = svc.retourPret(user, mm[1], b);
+        else if ((mm = /^\/api\/operations\/(\d+)\/annuler$/.exec(path))) r = svc.annuler(user, mm[1], b.motif);
+        else if ((mm = /^\/api\/utilisateurs\/(\d+)\/revoquer$/.exec(path))) r = svc.revoquerSessions(user, mm[1]);
+        else if ((mm = /^\/api\/utilisateurs\/(\d+)$/.exec(path))) r = svc.majUtilisateur(user, mm[1], b);
+        else if ((mm = /^\/api\/prestataires\/(\d+)$/.exec(path))) r = svc.majPrestataire(user, mm[1], b);
+      }
+      if (r === undefined) throw new AppError('NOT_FOUND', 'Route inconnue.', 404);
+      return send(res, 200, r);
+    }
+    throw new AppError('NOT_FOUND', 'Route inconnue.', 404);
+  }
+  const need = (user, p) => { if (!can(user, p)) throw new AppError('INTERDIT', 'Accès refusé.', 403); };
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    try {
+      if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+      const rel = normalize(url.pathname === '/' ? '/index.html' : url.pathname).replace(/^([/\\])+/, '');
+      const f = join(PUBLIC, rel);
+      if (!f.startsWith(PUBLIC) || !existsSync(f)) { res.writeHead(404); return res.end('Introuvable'); }
+      res.writeHead(200, { 'Content-Type': MIME[extname(f)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' });
+      res.end(readFileSync(f));
+    } catch (e) {
+      if (e instanceof AppError) return send(res, e.status, { erreur: e.message, code: e.code, ...e.extra });
+      console.error(e); send(res, 500, { erreur: 'Erreur interne du serveur.', code: 'INTERNE' });
+    }
+  });
+  return { server, svc, clients, push };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  mkdirSync(join(ROOT, 'data'), { recursive: true });
+  const db = openDb(env('DB_PATH', join(ROOT, 'data', 'gestion.db')));
+  if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) { console.log('Base vide : lancez d\'abord « npm run seed ».'); process.exit(1); }
+  const port = Number(env('PORT', 3000)), host = env('HOST', '127.0.0.1');
+  createApp(db).server.listen(port, host, () => console.log(`Application disponible sur http://${host}:${port}`));
+}

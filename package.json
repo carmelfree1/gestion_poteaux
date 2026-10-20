@@ -1,0 +1,18 @@
+{
+  "name": "gestion-poteaux",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "seed": "node --disable-warning=ExperimentalWarning src/seed.js",
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "vapid": "node --disable-warning=ExperimentalWarning src/vapid.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
+}

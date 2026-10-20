@@ -1,0 +1,7 @@
+data/*.db*
+data/comptes_test.txt
+data/rapport_import.json
+node_modules/
+data/*.log
+data/import.json
+.env

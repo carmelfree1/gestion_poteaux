@@ -1,0 +1,384 @@
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => new Date().toISOString().slice(0, 10);
+const uuid = () => crypto.randomUUID();
+const fmtTs = (t) => (t ? new Date(t).toLocaleString('fr-FR') : '—');
+const TYPES = { RAVITAILLEMENT: 'Ravitaillement', IMPLANTATION: 'Implantation', TRANSFERT: 'Transfert', PRET: 'Prêt', RETOUR_PRET: 'Retour de prêt', REGUL_TERRAIN: 'Régul. terrain', REGUL_ODOO: 'Régul. Odoo', MAJ_ODOO: 'MAJ stock Odoo', STOCK_INITIAL: 'Stock d\'ouverture', CONTREPASSATION: 'Correction (contrepassation)', REPORT_RAPPROCHEMENT: 'Report rapprochement' };
+
+let me = null, page = 'dashboard', live = false, cache = {};
+let sonOn = true;
+
+async function api(path, opt = {}) {
+  const r = await fetch('/api' + path, {
+    method: opt.method || 'GET', credentials: 'same-origin',
+    headers: opt.body ? { 'Content-Type': 'application/json' } : {},
+    body: opt.body ? JSON.stringify(opt.body) : undefined,
+  });
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (r.status === 401 && path !== '/login') { me = null; render(); throw new Error('Session expirée'); }
+  if (!r.ok) { const e = new Error(data.erreur || 'Erreur'); e.data = data; throw e; }
+  return data;
+}
+
+function toast(msg, alerte = false) {
+  const d = document.createElement('div'); if (alerte) d.className = 'a'; d.textContent = msg;
+  $('#toast').append(d); setTimeout(() => d.remove(), alerte ? 12000 : 4500);
+}
+function beep() {
+  if (!sonOn) return;
+  try {
+    const c = new (window.AudioContext || window.webkitAudioContext)(); const o = c.createOscillator(), g = c.createGain();
+    o.type = 'square'; o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.value = 0.15;
+    o.start(); setTimeout(() => { o.frequency.value = 660; }, 180); setTimeout(() => { o.stop(); c.close(); }, 380);
+  } catch {}
+}
+
+// ---------- Temps reel (SSE) ----------
+let es;
+function connectEvents() {
+  if (es) es.close();
+  es = new EventSource('/api/events');
+  es.onopen = () => { live = true; setLive(); };
+  es.onerror = () => { live = false; setLive(); };
+  es.addEventListener('change', () => refreshPage());
+  es.addEventListener('alerte', (e) => {
+    const a = JSON.parse(e.data); toast('🚨 ' + a.message, true); beep();
+    if ('Notification' in window && Notification.permission === 'granted') new Notification('Stock critique – ' + a.nom, { body: a.message, silent: !sonOn });
+  });
+}
+const setLive = () => { const l = $('.live'); if (l) { l.className = 'live' + (live ? '' : ' off'); l.innerHTML = `<i></i>${live ? 'Synchronisé en direct' : 'Hors ligne – reconnexion…'}`; } };
+let timer;
+function refreshPage() { clearTimeout(timer); timer = setTimeout(() => { if (me && ['dashboard', 'stocks', 'prets', 'alertes'].includes(page) && !document.activeElement?.closest('form')) showPage(true); }, 150); }
+
+// ---------- Squelette ----------
+const MENU = [
+  ['dashboard', 'Tableau de bord'], ['stocks', 'Stocks prestataires'], ['odoo', 'Mise à jour du stock Odoo', 'odoo_ref'],
+  ['implantations', 'Implantations journalières', 'implantation'], ['ravitaillements', 'Ravitaillements', 'ravitaillement'],
+  ['transferts', 'Transferts', 'transfert'], ['prets', 'Prêts et restitutions'], ['alertes', 'Alertes'],
+  ['historique', 'Historique'], ['admin', 'Paramètres', 'admin'], ['super', 'Super administration', 'super'],
+];
+function render() {
+  if (!me) return renderLogin();
+  const droits = new Set(me.droits);
+  $('#app').innerHTML = `<div class="shell"><nav><h1>📦 Stocks poteaux</h1>
+    ${MENU.filter((m) => !m[2] || droits.has(m[2])).map(([k, t]) => `<a data-p="${k}" class="${k === page ? 'on' : ''}">${t}</a>`).join('')}
+    <div class="u">${esc(me.nom)}<br>${esc(me.role)}<br><label><input type="checkbox" id="son" ${sonOn ? 'checked' : ''}> Son des alertes</label><br><br>
+    <button id="out">Déconnexion</button></div></nav><main><div class="top"><h2 id="titre"></h2><span class="live"></span></div><div id="page"></div></main></div>`;
+  document.querySelectorAll('nav a').forEach((a) => (a.onclick = () => { page = a.dataset.p; render(); }));
+  $('#out').onclick = async () => { await api('/logout', { method: 'POST' }); me = null; es?.close(); render(); };
+  $('#son').onchange = async (e) => { sonOn = e.target.checked; await api('/me/prefs', { method: 'PATCH', body: { son: sonOn } }); };
+  setLive(); showPage();
+}
+function renderLogin() {
+  $('#app').innerHTML = `<form class="login form" id="lf"><h2>Gestion des stocks de poteaux</h2>
+    <label>E-mail</label><input name="email" type="email" required autocomplete="username">
+    <label>Mot de passe</label><input name="mot_de_passe" type="password" required autocomplete="current-password">
+    <p class="err" id="le"></p><button class="pri" style="width:100%;margin-top:8px">Se connecter</button></form>`;
+  $('#lf').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); await boot(); }
+    catch (er) { $('#le').textContent = er.message; }
+  };
+}
+
+// ---------- Aides UI ----------
+const tagEtat = (e) => `<span class="tag ${e}">${e}</span>`;
+function table(cols, rows, empty = 'Aucune donnée.') {
+  return `<div class="tw"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${
+    rows.length ? rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${cols.length}">${empty}</td></tr>`}</tbody></table></div>`;
+}
+function prestOptions(list, sel) { return list.map((p) => `<option value="${p.id}" ${p.id == sel ? 'selected' : ''}>${esc(p.nom)}${p.stock !== undefined ? ` (${p.stock})` : ''}</option>`).join(''); }
+function bars(stocks, seuils) {
+  const max = Math.max(1, ...stocks.map((s) => Math.abs(s.stock)));
+  const col = { CONFORME: 'var(--ok)', VIGILANCE: 'var(--warn)', CRITIQUE: 'var(--bad)', ANOMALIE: 'var(--dark)' };
+  return stocks.map((s) => `<div class="bar"><span class="n">${esc(s.nom)}</span><span class="t"><div style="width:${Math.abs(s.stock) / max * 100}%;background:${col[s.etat]}"></div></span><span class="v">${s.stock}</span></div>`).join('');
+}
+function evolution(ev) {
+  if (!ev.length) return '<p class="live">Aucune implantation sur 30 jours.</p>';
+  const max = Math.max(...ev.map((e) => e.q)), w = 100 / ev.length;
+  return `<svg viewBox="0 0 100 40" style="width:100%;height:150px" preserveAspectRatio="none" role="img" aria-label="Évolution des implantations">${
+    ev.map((e, i) => `<rect x="${i * w + w * 0.15}" y="${38 - e.q / max * 34}" width="${w * 0.7}" height="${e.q / max * 34}" fill="var(--pri)"><title>${e.d} : ${e.q}</title></rect>`).join('')}</svg>
+    <div class="live">${ev[0].d} → ${ev.at(-1).d} · max ${max}/jour</div>`;
+}
+
+// ---------- Notifications push (arriere-plan) ----------
+const supportPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const estIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+const installee = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const b64ToBytes = (b64) => { const p = '='.repeat((4 - (b64.length % 4)) % 4), r = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, (c) => c.charCodeAt(0)); };
+
+async function enregistrerSW() {
+  if (!('serviceWorker' in navigator)) return null;
+  try { const reg = await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready; return reg; } catch { return null; }
+}
+async function renderPush() {
+  const box = $('#pushbox'); if (!box) return;
+  const info = await api('/push/cle');
+  const lignes = [];
+  let sub = null, perm = 'Notification' in window ? Notification.permission : 'indisponible';
+  if (supportPush()) { const reg = await enregistrerSW(); sub = reg ? await reg.pushManager.getSubscription() : null; }
+  const etat = !supportPush() ? 'Non pris en charge par ce navigateur'
+    : !info.configure ? 'Serveur non configuré (clés VAPID absentes du .env)'
+    : perm === 'denied' ? 'Bloqué dans les réglages du navigateur'
+    : sub ? 'Activé sur cet appareil' : 'Non activé sur cet appareil';
+  if (estIOS() && !installee()) lignes.push('<div class="warn">iPhone / iPad : installez d\'abord l\'application (Partager → « Sur l\'écran d\'accueil »), puis ouvrez-la depuis l\'icône. iOS 16.4 minimum, et adresse en HTTPS.</div>');
+  box.innerHTML = `<h3>Notifications sur cet appareil</h3><p><b>${esc(etat)}</b></p>${lignes.join('')}
+    <div class="filters" style="margin:8px 0 0">
+      <button class="pri" id="pOn" ${!supportPush() || !info.configure || sub ? 'disabled' : ''}>Activer les notifications</button>
+      <button id="pOff" ${sub ? '' : 'disabled'}>Désactiver sur cet appareil</button>
+      <button id="pTest" ${sub ? '' : 'disabled'}>Envoyer une notification de test</button>
+    </div><p class="live">Destinataires : comptes dont l'option « Reçoit les alertes » est cochée (Super administration → Comptes). Le son d'une notification dépend du téléphone (réglages du système) ; l'option « Son des alertes » du menu coupe le son pour ce compte.</p>`;
+  $('#pOn').onclick = async () => {
+    try {
+      if (await Notification.requestPermission() !== 'granted') { toast('Autorisation refusée : autorisez les notifications dans le navigateur.'); return renderPush(); }
+      const reg = await enregistrerSW();
+      const s2 = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.cle) });
+      await api('/push/abonner', { method: 'POST', body: { subscription: s2.toJSON() } });
+      toast('Notifications activées sur cet appareil.');
+    } catch (e) { toast('Activation impossible : ' + e.message); }
+    renderPush();
+  };
+  $('#pOff').onclick = async () => {
+    try { const reg = await enregistrerSW(); const s2 = await reg.pushManager.getSubscription(); if (s2) { await api('/push/desabonner', { method: 'POST', body: { endpoint: s2.endpoint } }); await s2.unsubscribe(); } toast('Notifications désactivées sur cet appareil.'); } catch (e) { toast(e.message); }
+    renderPush();
+  };
+  $('#pTest').onclick = async () => {
+    try { const r = await api('/push/test', { method: 'POST', body: {} }); toast(`Test envoyé : ${r.ok}/${r.appareils} appareil(s)${r.echecs ? ', ' + r.echecs + ' échec(s)' : ''}.`); } catch (e) { toast(e.message); }
+  };
+}
+
+// ---------- Pages ----------
+const PAGES = {
+  async dashboard() {
+    const d = await api('/dashboard');
+    const o = d.odoo;
+    return `
+    <div class="cards">
+      <div class="card"><h3>Stock Odoo</h3><div class="big">${o ? o.disponible : '—'}</div>
+        ${o ? `<dl><dt>Dernier stock de référence</dt><dd>${o.reference}</dd><dt>Entrées physiques (depuis réf.)</dt><dd>+${o.entrees}</dd><dt>Sorties physiques (depuis réf.)</dt><dd>−${o.sorties}</dd><dt>Dernière mise à jour</dt><dd>${fmtTs(o.maj)}</dd></dl>` : '<p class="live">Aucune référence : saisissez la mise à jour du stock Odoo.</p>'}</div>
+      <div class="card"><h3>Stock terrain</h3><div class="big">${d.terrain.total}</div>
+        <dl><dt>Prestataires en stock critique</dt><dd>${d.terrain.critiques}</dd><dt>Total des implantations</dt><dd>${d.terrain.implantations}</dd><dt>Total des ravitaillements</dt><dd>${d.terrain.ravitaillements}</dd><dt>Transferts</dt><dd>${d.terrain.transferts}</dd></dl></div>
+      <div class="card"><h3>Stock total</h3><div class="big">${d.total.valeur ?? '—'}</div>
+        ${d.total.avertissement ? `<div class="warn">⚠ ${esc(d.total.avertissement)}</div>` : '<p class="live">Odoo + terrain (stocks distincts confirmés)</p>'}</div>
+    </div>
+    <div class="kpis">${[['Implantés aujourd\'hui', d.indicateurs.aujourdhui], ['Cette semaine', d.indicateurs.semaine], ['Ce mois', d.indicateurs.mois],
+      ['Prêts en cours', d.indicateurs.prets_en_cours], ['Reste à restituer', d.indicateurs.reste_a_restituer], ['Dernière synchro', new Date(d.synchro).toLocaleTimeString('fr-FR')]]
+      .map(([l, v]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+    <div class="grid2"><div class="card"><h3>Stock par prestataire</h3>${bars(d.stocks, d.seuils)}
+      <p class="live">Critique ≤ ${d.seuils.critique} · Vigilance ≤ ${d.seuils.vigilance}</p></div>
+      <div class="card"><h3>Implantations – 30 derniers jours</h3>${evolution(d.evolution)}</div></div>
+    <h3 style="margin:16px 0 8px">Dernières opérations</h3>${histTable(d.dernieres, false)}`;
+  },
+
+  async stocks() {
+    const s = await api('/stocks');
+    return table(['Prestataire', 'Stock disponible', 'État', 'Dernier ravitaillement'],
+      s.map((x) => [`<b>${esc(x.nom)}</b>`, x.stock, tagEtat(x.etat), esc(x.dernier_ravitaillement || '—')]))
+      + (me.role === 'admin' ? '<p><a href="/api/export/stocks.csv">Exporter en CSV</a></p>' : '');
+  },
+
+  async odoo(el) {
+    const [refs, d] = await Promise.all([api('/odoo/refs'), api('/dashboard')]);
+    const o = d.odoo;
+    el.innerHTML = `<div class="warn">Saisissez ici la quantité <b>réelle</b> affichée dans Odoo. Elle devient le nouveau point de référence ; l'ancienne valeur est conservée et aucun mouvement antérieur n'est supprimé ni déduit une seconde fois.</div>
+    <form class="form" id="f"><h3>MISE À JOUR DU STOCK ODOO</h3>
+      <p>Stock Odoo actuellement calculé : <b>${o ? o.disponible : '—'}</b></p>
+      <div class="row"><div><label>Date du relevé</label><input name="date_releve" type="date" value="${today()}" required></div>
+      <div><label>Heure du relevé (facultatif)</label><input name="heure_releve" type="time"></div></div>
+      <label>Nouveau nombre de poteaux disponible dans Odoo</label><input name="valeur" type="number" min="0" step="1" required>
+      <label>Motif / commentaire</label><input name="motif">
+      <div id="rapp" hidden class="warn"></div><p class="err" id="e"></p>
+      <button class="pri">Valider la nouvelle référence</button></form>
+    <h3 style="margin:16px 0 8px">Historique des références</h3>
+    ${table(['Date relevé', 'Valeur saisie', 'Ancienne valeur calculée', 'Écart', 'Utilisateur', 'Enregistré le', 'Motif'],
+      refs.map((r) => [r.date_releve, `<b>${r.valeur}</b>`, r.ancienne_valeur ?? '—', r.ecart ?? '—', esc(r.user_nom), fmtTs(r.ts), esc(r.motif || '')]))}`;
+    const f = $('#f'); let cle = uuid();
+    f.onsubmit = async (e) => {
+      e.preventDefault(); $('#e').textContent = '';
+      const b = Object.fromEntries(new FormData(f)); b.valeur = Number(b.valeur); b.cle = cle;
+      if (!b.heure_releve) delete b.heure_releve;
+      const dec = f.querySelector('[name=rapprochement]'); if (dec) b.rapprochement = dec.value;
+      if (!confirm(`Confirmer le nouveau stock de référence Odoo : ${b.valeur} ?`)) return;
+      try { const r = await api('/odoo', { method: 'POST', body: b }); toast(`Référence enregistrée. Stock Odoo disponible : ${r.disponible}`); cle = uuid(); showPage(); }
+      catch (er) {
+        $('#e').textContent = er.message;
+        if (er.data?.code === 'RAPPROCHEMENT') {
+          $('#rapp').hidden = false;
+          $('#rapp').innerHTML = `<b>Rapprochement nécessaire</b><br>${er.data.mouvements.length} mouvement(s) Odoo enregistré(s) après l'heure du relevé :<br>${er.data.mouvements.map((m) => `• ${esc(TYPES[m.type] || m.type)} ${m.delta > 0 ? '+' : ''}${m.delta}`).join('<br>')}<br>
+          <label>Ces mouvements sont-ils :</label><select name="rapprochement"><option value="inclus">déjà inclus dans la nouvelle valeur (ne pas les redéduire)</option><option value="posterieurs">postérieurs au relevé (les appliquer en plus)</option></select><br>Validez à nouveau.`;
+        }
+      }
+    };
+  },
+
+  async implantations(el) { return simpleForm(el, 'Implantation journalière', '/implantations', [['date'], ['prestataire', 'prestataire_id', true], ['quantite', 'Nombre de poteaux implantés'], ['commentaire']], 'implantation', 'Enregistrer l\'implantation'); },
+  async ravitaillements(el) {
+    return simpleForm(el, 'Ravitaillement', '/ravitaillements', [['date'], ['source'], ['prestataire', 'prestataire_id', true], ['quantite', 'Quantité livrée'], ['reference', 'Référence du bon (facultatif)'], ['commentaire']], 'ravitaillement', 'Enregistrer le ravitaillement');
+  },
+  async transferts(el) {
+    return simpleForm(el, 'Transfert entre prestataires', '/transferts', [['date'], ['prestataire', 'donneur_id', true, 'Prestataire donneur'], ['prestataire', 'receveur_id', true, 'Prestataire receveur'], ['quantite'], ['reference', 'Référence (facultatif)'], ['commentaire', 'Motif (facultatif)']], 'transfert', 'Enregistrer le transfert');
+  },
+
+  async prets(el) {
+    const prets = await api('/prets');
+    const canPret = me.droits.includes('pret'), canRet = me.droits.includes('retour');
+    el.innerHTML = (canPret ? `<form class="form" id="f"><h3>Nouveau prêt</h3>
+      <div class="row"><div><label>Date</label><input name="date" type="date" value="${today()}" required></div><div><label>Quantité</label><input name="quantite" type="number" min="1" required></div></div>
+      <label>Bénéficiaire (superviseur)</label><input name="beneficiaire" required><label>Activité</label><input name="activite">
+      <label>Source du stock</label><select name="source"><option value="ODOO">Stock Odoo (déduit d'Odoo)</option><option value="AUTRE">Autre (aucun effet sur les stocks suivis)</option></select>
+      <label>Commentaire</label><input name="commentaire"><p class="err" id="e"></p><button class="pri">Enregistrer le prêt</button></form><br>` : '')
+      + table(['Référence', 'Date', 'Bénéficiaire', 'Activité', 'Prêté', 'Restitué', 'Reste à restituer', 'Statut', 'Actions'],
+        prets.map((p) => [p.ref, p.date_pret, esc(p.beneficiaire), esc(p.activite || ''), p.quantite, p.restitue, `<b>${p.reste}</b>`, p.statut,
+          canRet && p.statut === 'EN COURS' ? `<button data-r="${p.id}" data-max="${p.reste}">Restitution</button>` : '']));
+    const f = $('#f');
+    if (f) { let cle = uuid(); f.onsubmit = async (e) => { e.preventDefault(); $('#e').textContent = ''; const b = Object.fromEntries(new FormData(f)); b.quantite = Number(b.quantite); b.cle = cle;
+      if (!confirm(`Prêter ${b.quantite} poteau(x) à ${b.beneficiaire} ?`)) return;
+      try { await api('/prets', { method: 'POST', body: b }); toast('Prêt enregistré.'); cle = uuid(); showPage(); } catch (er) { $('#e').textContent = er.message; } }; }
+    el.querySelectorAll('[data-r]').forEach((b) => (b.onclick = async () => {
+      const q = Number(prompt(`Quantité physiquement restituée (maximum ${b.dataset.max}) :`));
+      if (!q) return;
+      try { await api(`/prets/${b.dataset.r}/retour`, { method: 'POST', body: { quantite: q, cle: uuid() } }); toast('Restitution enregistrée.'); showPage(); } catch (er) { toast(er.message); }
+    }));
+  },
+
+  async alertes(el) {
+    const a = await api('/alertes');
+    el.innerHTML = `<div class="card" id="pushbox" style="margin-bottom:14px"></div>`
+      + table(['Date', 'Prestataire', 'Stock', 'Seuil', 'Message', 'Envoi'], a.map((x) => [fmtTs(x.ts), `<b>${esc(x.prestataire)}</b>`, x.stock, x.seuil, esc(x.message), esc(x.statut_envoi)]), 'Aucune alerte.')
+      + (me.role === 'super_admin' ? '<h3 style="margin:16px 0 8px">Détail des envois push</h3><div id="envois"></div>' : '');
+    await renderPush();
+    if (me.role === 'super_admin') {
+      const e = await api('/push/envois');
+      $('#envois').innerHTML = table(['Date', 'Utilisateur', 'Appareil', 'Résultat', 'Tentatives', 'Erreur'], e.map((x) => [fmtTs(x.ts), esc(x.user_nom || ''), `<small>${esc(x.appareil || '')}</small>`, `<span class="tag ${x.statut === 'OK' ? 'CONFORME' : 'CRITIQUE'}">${x.statut}</span>`, x.tentatives, esc(x.erreur || '')]), 'Aucun envoi.');
+    }
+  },
+
+  async historique(el) {
+    const [pr, us] = await Promise.all([api('/prestataires'), me.role === 'admin' ? api('/utilisateurs') : []]);
+    el.innerHTML = `<form class="filters" id="hf"><input type="date" name="from" title="Du"><input type="date" name="to" title="Au">
+      <select name="prestataire_id"><option value="">Tous prestataires</option>${prestOptions(pr)}</select>
+      <select name="type"><option value="">Tous types</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+      ${us.length ? `<select name="user_id"><option value="">Tous utilisateurs</option>${us.map((u) => `<option value="${u.id}">${esc(u.nom)}</option>`).join('')}</select>` : ''}
+      <input name="q" placeholder="Référence / commentaire / n°"></form><div id="hl"></div>
+      ${me.role === 'admin' ? '<p><a href="/api/export/historique.csv">Exporter en CSV</a></p>' : ''}`;
+    const load = async () => { const p = new URLSearchParams([...new FormData($('#hf'))].filter(([, v]) => v)); $('#hl').innerHTML = histTable(await api('/historique?' + p), true); bindCancel(); };
+    $('#hf').oninput = load; await load();
+  },
+
+  async admin(el) {
+    const pa = await api('/parametres');
+    el.innerHTML = `<h3>Seuils et rapprochement</h3><form class="form" id="pf"><div class="row"><div><label>Seuil critique (≤)</label><input name="seuil_critique" type="number" min="0" value="${pa.critique}"></div>
+      <div><label>Seuil vigilance (≤)</label><input name="seuil_vigilance" type="number" min="0" value="${pa.vigilance}"></div></div>
+      <label>Stock Odoo et stock terrain sont des stocks physiques distincts ?</label><select name="odoo_terrain_distincts"><option value="non" ${pa.odoo_terrain_distincts !== 'oui' ? 'selected' : ''}>Non confirmé (total masqué)</option><option value="oui" ${pa.odoo_terrain_distincts === 'oui' ? 'selected' : ''}>Confirmé distincts (total affiché)</option></select>
+      <p class="err" id="pe"></p><button class="pri">Enregistrer</button></form>
+      <p class="live">Les comptes, les prestataires et l'audit de connexion sont gérés par le super administrateur.</p>`;
+    $('#pf').onsubmit = async (e) => { e.preventDefault(); try { await api('/parametres', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Paramètres enregistrés.'); } catch (er) { $('#pe').textContent = er.message; } };
+  },
+
+  async super(el) {
+    const tab = cache.superTab || 'comptes';
+    el.innerHTML = `<div class="filters" id="tabs">${[['comptes', 'Comptes'], ['prestataires', 'Prestataires'], ['sessions', 'Sessions actives'], ['connexions', 'Audit des connexions'], ['actions', 'Journal des actions']]
+      .map(([k, t]) => `<button data-t="${k}" class="${k === tab ? 'pri' : ''}">${t}</button>`).join('')}</div><div id="sp"></div>`;
+    el.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { cache.superTab = b.dataset.t; PAGES.super(el); }));
+    const sp = $('#sp'), roles = ['super_admin', 'admin'];
+    if (tab === 'comptes') {
+      const us = await api('/utilisateurs');
+      sp.innerHTML = table(['Nom', 'E-mail', 'Rôle', 'Actif', 'Reçoit les alertes', 'Appareils push', 'Dernière connexion', 'Sessions', 'Actions'],
+        us.map((u) => [esc(u.nom), esc(u.email), `<select data-u="${u.id}" data-k="role">${roles.map((r) => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}</select>`,
+          `<input type="checkbox" data-u="${u.id}" data-k="actif" ${u.actif ? 'checked' : ''}>`, `<input type="checkbox" data-u="${u.id}" data-k="alertes" ${u.alertes ? 'checked' : ''}>`, u.push_appareils, fmtTs(u.derniere_connexion), u.sessions_actives,
+          `<button data-pw="${u.id}">Nouveau mot de passe</button> <button data-rv="${u.id}">Déconnecter</button>`]))
+        + `<form class="form" id="uf" style="margin-top:12px"><h3>Nouveau compte</h3><label>Nom</label><input name="nom" required><label>E-mail</label><input name="email" type="email" required>
+        <label>Rôle</label><select name="role">${roles.map((r) => `<option ${r === 'admin' ? 'selected' : ''}>${r}</option>`).join('')}</select><label>Mot de passe (8 caractères min.)</label><input name="mot_de_passe" type="password" minlength="8" required autocomplete="new-password">
+        <p class="err" id="ue"></p><button class="pri">Créer le compte</button></form>`;
+      $('#uf').onsubmit = async (e) => { e.preventDefault(); try { await api('/utilisateurs', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Compte créé.'); PAGES.super(el); } catch (er) { $('#ue').textContent = er.message; } };
+      sp.querySelectorAll('[data-u]').forEach((i) => (i.onchange = async () => { try { await api('/utilisateurs/' + i.dataset.u, { method: 'PATCH', body: { [i.dataset.k]: i.type === 'checkbox' ? i.checked : i.value } }); toast('Compte mis à jour.'); PAGES.super(el); } catch (er) { toast(er.message); PAGES.super(el); } }));
+      sp.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = async () => { const pw = prompt('Nouveau mot de passe (8 caractères minimum) :'); if (!pw) return; try { await api('/utilisateurs/' + b.dataset.pw, { method: 'PATCH', body: { mot_de_passe: pw } }); toast('Mot de passe modifié.'); } catch (er) { toast(er.message); } }));
+      sp.querySelectorAll('[data-rv]').forEach((b) => (b.onclick = async () => { if (!confirm('Fermer toutes les sessions de ce compte ?')) return; const r = await api(`/utilisateurs/${b.dataset.rv}/revoquer`, { method: 'POST', body: {} }); toast(`${r.revoquees} session(s) fermée(s).`); PAGES.super(el); }));
+    } else if (tab === 'prestataires') {
+      const pr = await api('/prestataires');
+      sp.innerHTML = table(['Nom', 'Actif', ''], pr.map((p) => [esc(p.nom), p.actif ? 'oui' : 'non', `<button data-pa="${p.id}" data-v="${p.actif ? 0 : 1}">${p.actif ? 'Désactiver' : 'Réactiver'}</button> <button data-pn="${p.id}" data-nom="${esc(p.nom)}">Renommer</button>`]))
+        + `<form class="filters" id="np" style="margin-top:10px"><input name="nom" placeholder="Nouveau prestataire" required><button class="pri">Ajouter</button></form><p class="live">Un prestataire ne peut être désactivé que si son stock est à zéro. Rien n'est supprimé.</p>`;
+      $('#np').onsubmit = async (e) => { e.preventDefault(); try { await api('/prestataires', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Prestataire ajouté.'); PAGES.super(el); } catch (er) { toast(er.message); } };
+      sp.querySelectorAll('[data-pa]').forEach((b) => (b.onclick = async () => { try { await api('/prestataires/' + b.dataset.pa, { method: 'PATCH', body: { actif: b.dataset.v === '1' } }); PAGES.super(el); } catch (er) { toast(er.message); } }));
+      sp.querySelectorAll('[data-pn]').forEach((b) => (b.onclick = async () => { const n = prompt('Nouveau nom :', b.dataset.nom); if (!n) return; try { await api('/prestataires/' + b.dataset.pn, { method: 'PATCH', body: { nom: n } }); PAGES.super(el); } catch (er) { toast(er.message); } }));
+    } else if (tab === 'sessions') {
+      const ss = await api('/audit/sessions');
+      sp.innerHTML = table(['Utilisateur', 'E-mail', 'Rôle', 'Sessions', 'Expire'], ss.map((x) => [esc(x.nom), esc(x.email), esc(x.role), x.sessions, fmtTs(x.expires)]), 'Aucune session active.');
+    } else if (tab === 'connexions') {
+      sp.innerHTML = `<form class="filters" id="cf"><select name="evenement"><option value="">Tous événements</option><option>CONNEXION</option><option>ECHEC</option><option>DECONNEXION</option><option>SESSION_REVOQUEE</option><option>BLOQUE</option></select><input name="q" placeholder="E-mail ou adresse IP"></form><div id="cl"></div>`;
+      const load = async () => { const p = new URLSearchParams([...new FormData($('#cf'))].filter(([, v]) => v));
+        const c = await api('/audit/connexions?' + p);
+        $('#cl').innerHTML = table(['Date', 'Événement', 'E-mail', 'Utilisateur', 'Adresse IP', 'Appareil', 'Détail'],
+          c.map((x) => [fmtTs(x.ts), `<span class="tag ${x.evenement === 'CONNEXION' || x.evenement === 'DECONNEXION' ? 'CONFORME' : x.evenement === 'ECHEC' || x.evenement === 'BLOQUE' ? 'CRITIQUE' : 'VIGILANCE'}">${x.evenement}</span>`, esc(x.email), esc(x.user_nom || ''), esc(x.ip), `<small>${esc(x.appareil)}</small>`, esc(x.detail || '')]), 'Aucun événement.'); };
+      $('#cf').oninput = load; await load();
+    } else {
+      const a = await api('/audit/actions');
+      sp.innerHTML = table(['Date', 'Utilisateur', 'Action', 'Détail'], a.map((x) => [fmtTs(x.ts), esc(x.user_nom || ''), esc(x.action), `<small>${esc(x.detail)}</small>`]), 'Aucune action.');
+    }
+  },
+};
+
+function histTable(ops, withActions) {
+  return table(['N°', 'Date', 'Type', 'Détail', 'Avant → Après', 'Utilisateur', 'Statut', 'Commentaire', ''],
+    ops.map((o) => [o.id, `${esc(o.date_op)}<br><small>${fmtTs(o.ts)}</small>`, esc(TYPES[o.type] || o.type),
+      o.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join('<br>') || '—',
+      o.lignes.map((l) => `${l.avant} → ${l.apres}`).join('<br>') || '—', esc(o.user_nom || ''), `<span class="tag ${o.statut}">${o.statut}</span>`, esc(o.commentaire || ''),
+      withActions && o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && me.droits.length > 0
+        ? `<button class="del" data-c="${o.id}">Annuler</button>` : '']));
+}
+function bindCancel() {
+  document.querySelectorAll('[data-c]').forEach((b) => (b.onclick = async () => {
+    const motif = prompt('Motif de la correction (obligatoire) :'); if (!motif) return;
+    try { await api(`/operations/${b.dataset.c}/annuler`, { method: 'POST', body: { motif } }); toast('Opération annulée par contrepassation.'); } catch (er) { toast(er.message); }
+  }));
+}
+
+// Formulaire generique
+async function simpleForm(el, titre, endpoint, fields, droit, bouton) {
+  if (!me.droits.includes(droit)) { el.innerHTML = '<p>Accès en lecture seule.</p>'; return; }
+  const st = await api('/stocks');
+  const lab = { quantite: 'Quantité', commentaire: 'Commentaire (facultatif)', date: 'Date', reference: 'Référence' };
+  const html = fields.map(([t, name, , label]) => {
+    if (t === 'date') return `<label>Date</label><input name="date" type="date" value="${today()}" required>`;
+    if (t === 'prestataire') return `<label>${label || 'Prestataire'}</label><select name="${name}" required><option value="">— choisir —</option>${prestOptions(st)}</select>`;
+    if (t === 'source') return `<label>Source du stock</label><select name="source"><option value="EXTERNE">Source externe (Odoo inchangé)</option><option value="ODOO">Stock Odoo (déduit d'Odoo)</option></select>`;
+    if (t === 'quantite') return `<label>${name || lab.quantite}</label><input name="quantite" type="number" min="1" step="1" required>`;
+    return `<label>${name || lab[t]}</label><input name="${t}">`;
+  }).join('');
+  el.innerHTML = `<form class="form" id="f"><h3>${titre}</h3>${html}<p class="err" id="e"></p><button class="pri">${bouton}</button></form>`;
+  let cle = uuid();
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault(); $('#e').textContent = '';
+    const b = Object.fromEntries(new FormData(e.target)); b.quantite = Number(b.quantite); b.cle = cle;
+    if (!confirm(`${titre} : ${b.quantite} poteau(x). Confirmer ?`)) return;
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    try { const r = await api(endpoint, { method: 'POST', body: b }); toast(r.doublon ? 'Déjà enregistré (doublon ignoré).' : 'Opération enregistrée.'); cle = uuid(); e.target.reset(); e.target.date.value = today(); }
+    catch (er) { $('#e').textContent = er.message; }
+    btn.disabled = false;
+  };
+}
+
+async function showPage(silent) {
+  const m = MENU.find((x) => x[0] === page); $('#titre').textContent = m ? m[1] : '';
+  const box = $('#page'); if (!box) return;
+  try {
+    const out = await PAGES[page](box);
+    if (typeof out === 'string') {
+      box.innerHTML = out;
+      if (page === 'historique') bindCancel();
+    }
+  } catch (e) { if (!silent) box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'alerte-push' && !e.data.silencieux) beep(); });
+
+async function boot() {
+  const demande = new URLSearchParams(location.search).get('p');
+  if (demande && MENU.some((m) => m[0] === demande)) page = demande;
+  enregistrerSW();
+  try { me = await api('/me'); sonOn = !!me.son; connectEvents(); } catch { me = null; }
+  render();
+}
+window.addEventListener('online', () => me && connectEvents());
+boot();
