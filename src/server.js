@@ -22,7 +22,7 @@ export function pushDepuisEnv() {
   };
 }
 
-export function createApp(db, { pushOptions = pushDepuisEnv() } = {}) {
+export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env('TRUST_PROXY') === '1' } = {}) {
   const push = createPush(db, pushOptions);
   const clients = new Set(); // flux SSE ouverts : { res, user }
   const notify = (evt) => {
@@ -35,6 +35,17 @@ export function createApp(db, { pushOptions = pushDepuisEnv() } = {}) {
     return n;
   };
   const svc = createService(db, { notify, onAlert: (a) => push.envoyerAlerte(a) });
+  // Derriere un tunnel / reverse proxy HTTPS : n'activer TRUST_PROXY=1 que si le serveur n'est joignable QUE par ce proxy
+  // (HOST=127.0.0.1). Sinon un client pourrait falsifier son adresse IP.
+  const clientIp = (req) => {
+    if (trustProxy) {
+      const h = req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      if (h) return h.slice(0, 64);
+    }
+    return req.socket.remoteAddress;
+  };
+  const cookieSession = (req, valeur, secondes) =>
+    `sid=${valeur}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${secondes}${trustProxy && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
   const tentatives = new Map(); // limitation simple des essais de connexion
 
   const userFromReq = (req) => {
@@ -58,7 +69,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv() } = {}) {
     const path = url.pathname, m = req.method, q = Object.fromEntries(url.searchParams);
     if (path === '/api/login' && m === 'POST') {
       const b = await readBody(req);
-      const ip = req.socket.remoteAddress, appareil = req.headers['user-agent'], email = String(b.email || '').toLowerCase().slice(0, 200);
+      const ip = clientIp(req), appareil = req.headers['user-agent'], email = String(b.email || '').toLowerCase().slice(0, 200);
       const t = tentatives.get(ip) ?? { n: 0, until: 0 };
       if (t.until > Date.now()) { svc.logConnexion('BLOQUE', { email, ip, appareil, detail: 'trop de tentatives' }); throw new AppError('TROP_ESSAIS', 'Trop de tentatives. Réessayez dans une minute.', 429); }
       const u = db.prepare('SELECT * FROM users WHERE email=?').get(email);
@@ -71,7 +82,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv() } = {}) {
       svc.logConnexion('CONNEXION', { email, user_id: u.id, ip, appareil });
       const token = randomBytes(32).toString('base64url');
       db.prepare('INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)').run(token, u.id, Date.now() + SESSION_MS);
-      return send(res, 200, { ok: true }, { 'Set-Cookie': `sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}` });
+      return send(res, 200, { ok: true }, { 'Set-Cookie': cookieSession(req, token, SESSION_MS / 1000) });
     }
     const user = userFromReq(req);
     if (!user) throw new AppError('NON_CONNECTE', 'Connexion requise.', 401);
@@ -80,8 +91,8 @@ export function createApp(db, { pushOptions = pushDepuisEnv() } = {}) {
 
     if (path === '/api/logout' && m === 'POST') {
       db.prepare('DELETE FROM sessions WHERE token=?').run(user.token);
-      svc.logConnexion('DECONNEXION', { email: user.email, user_id: user.id, ip: req.socket.remoteAddress, appareil: req.headers['user-agent'] });
-      return send(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+      svc.logConnexion('DECONNEXION', { email: user.email, user_id: user.id, ip: clientIp(req), appareil: req.headers['user-agent'] });
+      return send(res, 200, { ok: true }, { 'Set-Cookie': cookieSession(req, '', 0) });
     }
     if (path === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
