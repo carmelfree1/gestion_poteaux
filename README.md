@@ -59,5 +59,5 @@ Rien n'est inventé : lignes invalides rejetées, doublons ignorés. Les ravitai
 - Droits vérifiés côté serveur.
 
 ## Limites connues
-- Web Push : testé avec un faux service de push (chiffrement, signature VAPID, nouvelles tentatives, abonnements expirés) mais **pas encore sur de vrais appareils** via Google/Apple/Mozilla — à valider en HTTPS.
+- Web Push : validé sur un vrai téléphone **Android (Chrome)**, application fermée, via Google FCM et un tunnel HTTPS (20/10/2026) : abonnement, notification de test et alerte de stock critique reçus. **Non testé** : iPhone/Safari (PWA installée, iOS 16.4+), Firefox, Edge, et la durée de vie d'un abonnement sur plusieurs jours.
 - Pas de React/TypeScript/Supabase (choix pour un test local) ; pas d'import Excel depuis l'interface ; pas de sauvegarde automatique (copier `data/gestion.db`, serveur arrêté) ; non testé sur téléphone réel ; HTTPS requis avant toute mise en ligne.
