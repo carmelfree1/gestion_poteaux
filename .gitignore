@@ -7,3 +7,5 @@ data/import.json
 .env
 data/pgdata/
 data/pgdata-*/
+sauvegardes/
+*.dump

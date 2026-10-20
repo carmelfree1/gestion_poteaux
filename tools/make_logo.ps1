@@ -1,4 +1,4 @@
-# Génère le logo et les icônes de l'application à partir de assets/logo-source.jpg (logo bleu sur fond blanc).
+﻿# Génère le logo et les icônes de l'application à partir de assets/logo-source.jpg (logo bleu sur fond blanc).
 #   powershell -ExecutionPolicy Bypass -File tools\make_logo.ps1
 # Sorties dans public/ : logo.png (logo complet, fond transparent), logo-symbole.png, favicon.ico, favicon-16/32.png,
 # apple-touch-icon.png, icon-192.png, icon-512.png, icon-maskable-512.png.

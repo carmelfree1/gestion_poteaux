@@ -40,6 +40,10 @@ pg_restore -U poteaux -h localhost -d poteaux_restauration --clean --if-exists s
 ```
 Testez la restauration dans une base à part (`poteaux_restauration`) avant d'en avoir besoin. Conservez les sauvegardes hors du serveur.
 
+## Déploiement en production
+Hébergement sur Render (application + PostgreSQL + HTTPS) décrit dans `render.yaml` ; guide pas à pas, copie des données, sauvegardes, mises à jour et dépannage : **[docs/DEPLOIEMENT.md](docs/DEPLOIEMENT.md)**.
+Outils : `tools/copier_base.mjs` (copie vérifiée d'une base PostgreSQL vers une autre), `tools/sauvegarde.ps1` (`pg_dump` horodaté avec rotation). Route de santé : `/api/sante`.
+
 ## Configuration (.env)
 ```bash
 cp .env.example .env     # puis éditez .env (jamais versionné)

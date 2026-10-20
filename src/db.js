@@ -135,7 +135,7 @@ export async function openDb(url = 'memory:') {
     transaction = (fn) => pgl.transaction(async (tx) => contexte.run(tx, fn));
     fermer = () => pgl.close();
   } else {
-    const pool = new pg.Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX || 10) });
+    const pool = new pg.Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX || 10), ...(process.env.DATABASE_SSL === '1' ? { ssl: { rejectUnauthorized: false } } : {}) });
     pool.on('error', (e) => console.error('Erreur PostgreSQL (connexion inactive) :', e.message));
     backend = pool;
     execMulti = (sql) => pool.query(sql);

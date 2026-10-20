@@ -7,6 +7,7 @@ import { env } from './env.js';
 import { openDb } from './db.js';
 import { createService, AppError, checkPassword, can } from './service.js';
 import { createPush } from './push.js';
+import { creerComptes } from './seed.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = join(ROOT, 'public');
@@ -20,6 +21,9 @@ export function pushDepuisEnv() {
     allowHttp: env('PUSH_ALLOW_HTTP') === '1',
   };
 }
+
+// Politique de sécurité du contenu : scripts uniquement de l'application ; polices Google (Barlow, Public Sans) ; images et masques d'icônes en data:
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env('TRUST_PROXY') === '1' } = {}) {
   const push = createPush(db, pushOptions);
@@ -38,14 +42,19 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
   // (HOST=127.0.0.1). Sinon un client pourrait falsifier son adresse IP.
   const clientIp = (req) => {
     if (trustProxy) {
-      const h = req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-      if (h) return h.slice(0, 64);
+      const cf = req.headers['cf-connecting-ip'];
+      if (cf) return String(cf).slice(0, 64);
+      const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+      if (xff.length) return xff.at(-1).slice(0, 64);
     }
     return req.socket.remoteAddress;
   };
+  const estHttps = (req) => trustProxy && req.headers['x-forwarded-proto'] === 'https';
   const cookieSession = (req, valeur, secondes) =>
-    `sid=${valeur}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${secondes}${trustProxy && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
-  const tentatives = new Map(); // limitation simple des essais de connexion
+    `sid=${valeur}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${secondes}${estHttps(req) ? '; Secure' : ''}`;
+  const tentatives = new Map(); // essais de connexion par adresse IP
+  const tentativesCompte = new Map(); // essais de connexion par e-mail (existant ou non : on ne révèle rien)
+  const purger = (m) => { if (m.size > 5000) for (const [k, v] of m) if (v.until < Date.now() && v.n === 0) m.delete(k); };
 
   const userFromReq = async (req) => {
     const m = /(?:^|;\s*)sid=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '');
@@ -66,18 +75,22 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
 
   async function api(req, res, url) {
     const path = url.pathname, m = req.method, q = Object.fromEntries(url.searchParams);
+    if (path === '/api/sante') { await db.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); } // 500 si la base ne répond pas
     if (path === '/api/login' && m === 'POST') {
       const b = await readBody(req);
       const ip = clientIp(req), appareil = req.headers['user-agent'], email = String(b.email || '').toLowerCase().slice(0, 200);
       const t = tentatives.get(ip) ?? { n: 0, until: 0 };
-      if (t.until > Date.now()) { await svc.logConnexion('BLOQUE', { email, ip, appareil, detail: 'trop de tentatives' }); throw new AppError('TROP_ESSAIS', 'Trop de tentatives. Réessayez dans une minute.', 429); }
+      const tc = tentativesCompte.get(email) ?? { n: 0, until: 0 };
+      if (t.until > Date.now() || tc.until > Date.now()) { await svc.logConnexion('BLOQUE', { email, ip, appareil, detail: tc.until > Date.now() ? 'trop de tentatives sur ce compte' : 'trop de tentatives' }); throw new AppError('TROP_ESSAIS', 'Trop de tentatives. Réessayez dans une minute.', 429); }
       const u = await db.get('SELECT * FROM users WHERE email=?', email);
       if (!u || !u.actif || !checkPassword(String(b.mot_de_passe || ''), u.pass_hash)) {
         t.n++; if (t.n >= 5) { t.n = 0; t.until = Date.now() + 60000; } tentatives.set(ip, t);
+        tc.n++; if (tc.n >= 10) { tc.n = 0; tc.until = Date.now() + 600000; } tentativesCompte.set(email, tc);
+        purger(tentatives); purger(tentativesCompte);
         await svc.logConnexion('ECHEC', { email, user_id: u?.id, ip, appareil, detail: !u ? 'compte inconnu' : !u.actif ? 'compte désactivé' : 'mot de passe incorrect' });
         throw new AppError('IDENTIFIANTS', 'E-mail ou mot de passe incorrect.', 401);
       }
-      tentatives.delete(ip);
+      tentatives.delete(ip); tentativesCompte.delete(email);
       await svc.logConnexion('CONNEXION', { email, user_id: u.id, ip, appareil });
       const token = randomBytes(32).toString('base64url');
       await db.run('INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)', token, u.id, Date.now() + SESSION_MS);
@@ -171,6 +184,11 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
+    res.setHeader('Content-Security-Policy', CSP);
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (estHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     try {
       if (url.pathname.startsWith('/api/')) return await api(req, res, url);
       const rel = normalize(url.pathname === '/' ? '/index.html' : url.pathname).replace(/^([/\\])+/, '');
@@ -189,7 +207,11 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const url = env('DATABASE_URL', 'pglite:data/pgdata'); // sans DATABASE_URL : PostgreSQL embarqué (PGlite) dans data/pgdata
   const db = await openDb(url);
-  if (!(await db.get('SELECT 1 FROM users LIMIT 1'))) { console.log('Base vide : lancez d\'abord « npm run seed ».'); process.exit(1); }
+  if (!(await db.get('SELECT 1 FROM users LIMIT 1'))) {
+    if (!env('SUPER_ADMIN_PASSWORD')) { console.log('Base vide : définissez SUPER_ADMIN_EMAIL et SUPER_ADMIN_PASSWORD (8 caractères minimum), ou lancez « npm run seed ».'); process.exit(1); }
+    const crees = await creerComptes(db);
+    console.log('Base vide : comptes créés depuis l\'environnement :', crees.map((c) => c.email).join(', '));
+  }
   const port = Number(env('PORT', 5000)), host = env('HOST', '127.0.0.1');
   createApp(db).server.listen(port, host, () => console.log(`Application disponible sur http://${host}:${port} (base : ${db.type === 'postgres' ? 'PostgreSQL' : 'PGlite embarqué'})`));
   const arret = async () => { await db.close(); process.exit(0); };
