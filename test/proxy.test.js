@@ -89,3 +89,18 @@ test('en-têtes de sécurité, HSTS seulement en HTTPS, route de santé', async 
     assert.match(https.headers.get('content-security-policy'), /script-src 'self'/);
   } finally { fin(); }
 });
+
+test('route de santé : ne réveille pas la base par défaut, la vérifie avec ?base=1', async () => {
+  const { db, base, fin } = await demarre(true);
+  const original = db.get;
+  try {
+    let appels = 0;
+    db.get = async (...a) => { appels++; return original(...a); };
+    const r = await fetch(base + '/api/sante');
+    assert.equal(r.status, 200); assert.deepEqual(await r.json(), { ok: true });
+    assert.equal(appels, 0, 'la route de santé ne doit pas interroger la base (quota gratuit de Neon)');
+    db.get = async () => { throw new Error('base indisponible'); };
+    assert.equal((await fetch(base + '/api/sante?base=1')).status, 500);   // la vérification approfondie détecte une base en panne
+    assert.equal((await fetch(base + '/api/sante')).status, 200);          // la santé simple reste verte
+  } finally { db.get = original; fin(); }
+});

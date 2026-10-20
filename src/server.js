@@ -99,7 +99,9 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
 
   async function api(req, res, url) {
     const path = url.pathname, m = req.method, q = Object.fromEntries(url.searchParams);
-    if (path === '/api/sante') { await db.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); } // 500 si la base ne répond pas
+    // Santé : par défaut SANS interroger la base (l'hébergeur appelle cette route en continu ; interroger la base la garderait éveillée
+    // 24 h sur 24 et épuiserait le quota gratuit de Neon). « ?base=1 » vérifie aussi la base (500 si elle ne répond pas).
+    if (path === '/api/sante') { if (q.base === '1') await db.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); }
     if (path === '/api/login' && m === 'POST') {
       const b = await readBody(req);
       const ip = clientIp(req), appareil = req.headers['user-agent'], email = String(b.email || '').toLowerCase().slice(0, 200);

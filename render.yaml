@@ -1,14 +1,15 @@
-# Déploiement sur Render (https://render.com) : « Blueprint » = l'application et sa base PostgreSQL décrites ensemble.
-# Mode d'emploi complet : docs/DEPLOIEMENT.md
+# Déploiement sur Render (https://render.com) : l'application seulement. La base PostgreSQL est chez Neon (formule gratuite).
+# Coût : application Render « Starter » ≈ 7 $/mois + Neon gratuit = ≈ 7 $/mois. Mode d'emploi complet : docs/DEPLOIEMENT.md
+# (Variante avec la base chez Render, ≈ 13 $/mois : docs/render-avec-base-render.yaml)
 services:
   - type: web
     name: poteaux-web
     runtime: node
-    region: frankfurt                 # Europe : le plus proche de la Côte d'Ivoire
-    plan: 0.5c-512mb                  # ancien nom « starter » (payant, service toujours actif)
+    region: frankfurt                 # Europe ; créez aussi la base Neon en Europe (Francfort) pour des réponses rapides
+    plan: 0.5c-512mb                  # ancien nom « starter » (payant, toujours actif : la formule gratuite s'endort)
     buildCommand: npm ci --omit=dev
     startCommand: npm start
-    healthCheckPath: /api/sante       # Render redémarre l'application si cette route ne répond plus
+    healthCheckPath: /api/sante       # Render redémarre l'application si cette route ne répond plus (elle n'interroge PAS la base)
     autoDeployTrigger: "off"          # la production ne change que quand VOUS lancez « Deploy » (pas à chaque push GitHub)
     envVars:
       - key: NODE_VERSION
@@ -19,18 +20,19 @@ services:
         value: "1"                    # vraie adresse IP des visiteurs (CF-Connecting-IP) et cookie « Secure »
       - key: SESSION_HOURS
         value: "12"
-      - key: DATABASE_URL             # adresse interne de la base, fournie par Render (pas de mot de passe à copier)
-        fromDatabase:
-          name: poteaux-db
-          property: connectionString
+      - key: PG_POOL_MAX
+        value: "5"                    # peu de connexions suffisent pour quelques utilisateurs (Neon gratuit : compute minuscule)
       # --- Secrets : Render les demande à la création (jamais dans ce fichier ni dans GitHub) ---
+      - key: DATABASE_URL             # adresse de connexion de la base Neon (« direct », avec ?sslmode=require)
+        sync: false
       - key: VAPID_PUBLIC_KEY
         sync: false
       - key: VAPID_PRIVATE_KEY
         sync: false
       - key: VAPID_SUBJECT            # ex. mailto:contact@votre-entreprise.ci
         sync: false
-      # Comptes créés au tout premier démarrage SI la base est vide. Après la copie de vos données, ils ne servent plus.
+      # Comptes créés au tout premier démarrage SI la base est vide. Si vous copiez d'abord vos données (recommandé),
+      # ils ne servent jamais : mettez des valeurs quelconques de 10 caractères minimum.
       - key: SUPER_ADMIN_EMAIL
         sync: false
       - key: SUPER_ADMIN_PASSWORD
@@ -39,11 +41,3 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
-
-databases:
-  - name: poteaux-db
-    plan: 0.1c-256mb                  # ancien nom « basic-256mb » (payant : sauvegardes, pas d'expiration)
-    region: frankfurt
-    databaseName: poteaux
-    user: poteaux                     # utilisateur dédié à l'application (pas un super-utilisateur)
-    postgresMajorVersion: "16"

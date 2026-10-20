@@ -44,7 +44,7 @@ Testez la restauration dans une base à part (`poteaux_restauration`) avant d'en
 Audit du 20/10/2026 (revue du code, 23 attaques réelles, test d'injection sur 14 écrans) : rapport, correctifs et risques restants dans **[docs/AUDIT_SECURITE.md](docs/AUDIT_SECURITE.md)**. Mots de passe : 10 caractères minimum (scrypt), changement par l'utilisateur dans *Paramètres* (ordinateur) ou *Plus → Mon compte* (mobile). Tests de non-régression : `test/securite.test.js`.
 
 ## Déploiement en production
-Hébergement sur Render (application + PostgreSQL + HTTPS) décrit dans `render.yaml` ; guide pas à pas, copie des données, sauvegardes, mises à jour et dépannage : **[docs/DEPLOIEMENT.md](docs/DEPLOIEMENT.md)**.
+Hébergement : application sur Render (≈ 7 $/mois) + base PostgreSQL gratuite chez Neon, décrit dans `render.yaml` (variante base chez Render : `docs/render-avec-base-render.yaml`) ; guide pas à pas, copie des données, sauvegardes, mises à jour et dépannage : **[docs/DEPLOIEMENT.md](docs/DEPLOIEMENT.md)**.
 Outils : `tools/copier_base.mjs` (copie vérifiée d'une base PostgreSQL vers une autre), `tools/sauvegarde.ps1` (`pg_dump` horodaté avec rotation). Route de santé : `/api/sante`.
 
 ## Configuration (.env)
