@@ -7,12 +7,17 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "seed": "node --disable-warning=ExperimentalWarning src/seed.js",
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "seed": "node --disable-warning=ExperimentalWarning src/seed.js",
     "vapid": "node --disable-warning=ExperimentalWarning src/vapid.js",
-    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+    "migrer": "node --disable-warning=ExperimentalWarning tools/sqlite_vers_postgres.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "test:pg": "node --disable-warning=ExperimentalWarning tools/test_pg.mjs",
+    "verifier-pg": "node --disable-warning=ExperimentalWarning tools/verifier_postgres.mjs"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.5.10",
+    "pg": "^8.23.1",
     "web-push": "^3.6.7"
   }
 }

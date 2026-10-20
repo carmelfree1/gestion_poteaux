@@ -1,14 +1,16 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../src/db.js';
 import { createApp } from '../src/server.js';
 import { creerComptes, importer } from '../src/seed.js';
 import { readFileSync } from 'node:fs';
+import { baseVide, fermerBase } from './helpers.js';
+
+after(fermerBase);
 
 async function demarre() {
-  const db = openDb(':memory:');
-  creerComptes(db, { super_admin: 'motdepasse-super', admin: 'motdepasse-admin' });
-  importer(db, JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url))));
+  const db = await baseVide();
+  await creerComptes(db, { super_admin: 'motdepasse-super', admin: 'motdepasse-admin' });
+  await importer(db, JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url))));
   const { server } = createApp(db);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;

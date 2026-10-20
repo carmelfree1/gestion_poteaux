@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { extname, join, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,6 @@ import { env } from './env.js';
 import { openDb } from './db.js';
 import { createService, AppError, checkPassword, can } from './service.js';
 import { createPush } from './push.js';
-import { creerComptes } from './seed.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = join(ROOT, 'public');
@@ -48,10 +47,10 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     `sid=${valeur}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${secondes}${trustProxy && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
   const tentatives = new Map(); // limitation simple des essais de connexion
 
-  const userFromReq = (req) => {
+  const userFromReq = async (req) => {
     const m = /(?:^|;\s*)sid=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '');
     if (!m) return null;
-    const s = db.prepare('SELECT s.*, u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.actif=1').get(m[1], Date.now());
+    const s = await db.get('SELECT s.token, u.id AS user_id, u.nom, u.email, u.role, u.son, u.alertes FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.actif=1', m[1], Date.now());
     return s ? { id: s.user_id, nom: s.nom, email: s.email, role: s.role, son: s.son, alertes: s.alertes, token: m[1] } : null;
   };
   const readBody = (req) => new Promise((ok, ko) => {
@@ -71,27 +70,27 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       const b = await readBody(req);
       const ip = clientIp(req), appareil = req.headers['user-agent'], email = String(b.email || '').toLowerCase().slice(0, 200);
       const t = tentatives.get(ip) ?? { n: 0, until: 0 };
-      if (t.until > Date.now()) { svc.logConnexion('BLOQUE', { email, ip, appareil, detail: 'trop de tentatives' }); throw new AppError('TROP_ESSAIS', 'Trop de tentatives. Réessayez dans une minute.', 429); }
-      const u = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+      if (t.until > Date.now()) { await svc.logConnexion('BLOQUE', { email, ip, appareil, detail: 'trop de tentatives' }); throw new AppError('TROP_ESSAIS', 'Trop de tentatives. Réessayez dans une minute.', 429); }
+      const u = await db.get('SELECT * FROM users WHERE email=?', email);
       if (!u || !u.actif || !checkPassword(String(b.mot_de_passe || ''), u.pass_hash)) {
         t.n++; if (t.n >= 5) { t.n = 0; t.until = Date.now() + 60000; } tentatives.set(ip, t);
-        svc.logConnexion('ECHEC', { email, user_id: u?.id, ip, appareil, detail: !u ? 'compte inconnu' : !u.actif ? 'compte désactivé' : 'mot de passe incorrect' });
+        await svc.logConnexion('ECHEC', { email, user_id: u?.id, ip, appareil, detail: !u ? 'compte inconnu' : !u.actif ? 'compte désactivé' : 'mot de passe incorrect' });
         throw new AppError('IDENTIFIANTS', 'E-mail ou mot de passe incorrect.', 401);
       }
       tentatives.delete(ip);
-      svc.logConnexion('CONNEXION', { email, user_id: u.id, ip, appareil });
+      await svc.logConnexion('CONNEXION', { email, user_id: u.id, ip, appareil });
       const token = randomBytes(32).toString('base64url');
-      db.prepare('INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)').run(token, u.id, Date.now() + SESSION_MS);
+      await db.run('INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)', token, u.id, Date.now() + SESSION_MS);
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookieSession(req, token, SESSION_MS / 1000) });
     }
-    const user = userFromReq(req);
+    const user = await userFromReq(req);
     if (!user) throw new AppError('NON_CONNECTE', 'Connexion requise.', 401);
     if (m !== 'GET' && !(req.headers['content-type'] || '').startsWith('application/json') && path !== '/api/logout')
       throw new AppError('CSRF', 'Type de contenu invalide.', 415);
 
     if (path === '/api/logout' && m === 'POST') {
-      db.prepare('DELETE FROM sessions WHERE token=?').run(user.token);
-      svc.logConnexion('DECONNEXION', { email: user.email, user_id: user.id, ip: clientIp(req), appareil: req.headers['user-agent'] });
+      await db.run('DELETE FROM sessions WHERE token=?', user.token);
+      await svc.logConnexion('DECONNEXION', { email: user.email, user_id: user.id, ip: clientIp(req), appareil: req.headers['user-agent'] });
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookieSession(req, '', 0) });
     }
     if (path === '/api/events') {
@@ -105,63 +104,63 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     if (path === '/api/me') return send(res, 200, { ...user, token: undefined, droits: ['odoo_ref', 'ravitaillement', 'implantation', 'transfert', 'pret', 'retour', 'regul_terrain', 'regul_odoo', 'admin', 'super'].filter((p) => can(user, p === 'admin' ? '*' : p)) });
     if (path === '/api/me/prefs' && m === 'PATCH') {
       const b = await readBody(req);
-      db.prepare('UPDATE users SET son=? WHERE id=?').run(b.son ? 1 : 0, user.id);
+      await db.run('UPDATE users SET son=? WHERE id=?', b.son ? 1 : 0, user.id);
       return send(res, 200, { ok: true });
     }
     need(user, 'lire');
     if (path === '/api/push/cle') return send(res, 200, { configure: push.configured, cle: push.publicKey });
-    if (path === '/api/push/appareils') return send(res, 200, push.appareils(user.id));
-    if (path === '/api/push/envois') { need(user, 'super'); return send(res, 200, push.envois()); }
-    if (path === '/api/dashboard') return send(res, 200, svc.dashboard());
-    if (path === '/api/stocks') return send(res, 200, svc.stocks());
-    if (path === '/api/prestataires' && m === 'GET') return send(res, 200, db.prepare('SELECT * FROM prestataires ORDER BY nom').all());
-    if (path === '/api/historique') return send(res, 200, svc.history(q));
-    if (path === '/api/prets') return send(res, 200, svc.listPrets());
-    if (path === '/api/alertes') return send(res, 200, svc.listAlertes());
-    if (path === '/api/odoo/refs') return send(res, 200, svc.listRefs());
-    if (path === '/api/verif') return send(res, 200, svc.verifier());
-    if (path === '/api/utilisateurs' && m === 'GET') return send(res, 200, svc.listUtilisateurs(user));
-    if (path === '/api/audit/connexions') return send(res, 200, svc.listConnexions(user, q));
-    if (path === '/api/audit/actions') return send(res, 200, svc.listAudit(user, q));
-    if (path === '/api/audit/sessions') return send(res, 200, svc.listSessions(user));
-    if (path === '/api/parametres' && m === 'GET') return send(res, 200, { ...svc.seuils(), odoo_terrain_distincts: svc.param('odoo_terrain_distincts') });
+    if (path === '/api/push/appareils') return send(res, 200, await push.appareils(user.id));
+    if (path === '/api/push/envois') { need(user, 'super'); return send(res, 200, await push.envois()); }
+    if (path === '/api/dashboard') return send(res, 200, await svc.dashboard());
+    if (path === '/api/stocks') return send(res, 200, await svc.stocks());
+    if (path === '/api/prestataires' && m === 'GET') return send(res, 200, await db.all('SELECT * FROM prestataires ORDER BY nom'));
+    if (path === '/api/historique') return send(res, 200, await svc.history(q));
+    if (path === '/api/prets') return send(res, 200, await svc.listPrets());
+    if (path === '/api/alertes') return send(res, 200, await svc.listAlertes());
+    if (path === '/api/odoo/refs') return send(res, 200, await svc.listRefs());
+    if (path === '/api/verif') return send(res, 200, await svc.verifier());
+    if (path === '/api/utilisateurs' && m === 'GET') return send(res, 200, await svc.listUtilisateurs(user));
+    if (path === '/api/audit/connexions') return send(res, 200, await svc.listConnexions(user, q));
+    if (path === '/api/audit/actions') return send(res, 200, await svc.listAudit(user, q));
+    if (path === '/api/audit/sessions') return send(res, 200, await svc.listSessions(user));
+    if (path === '/api/parametres' && m === 'GET') return send(res, 200, { ...(await svc.seuils()), odoo_terrain_distincts: await svc.param('odoo_terrain_distincts') });
     if (path === '/api/export/historique.csv') {
       need(user, '*');
       const rows = [['id', 'date', 'horodatage', 'type', 'statut', 'prestataire', 'portee', 'variation', 'avant', 'apres', 'utilisateur', 'commentaire', 'reference']];
-      for (const o of svc.history({ ...q, limit: 1000 })) for (const l of o.lignes.length ? o.lignes : [{}])
+      for (const o of await svc.history({ ...q, limit: 1000 })) for (const l of o.lignes.length ? o.lignes : [{}])
         rows.push([o.id, o.date_op, o.ts, o.type, o.statut, l.prestataire, l.scope, l.delta, l.avant, l.apres, o.user_nom, o.commentaire, o.reference_doc]);
       return send(res, 200, csv(rows), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="historique.csv"' });
     }
     if (path === '/api/export/stocks.csv') {
       need(user, '*');
-      return send(res, 200, csv([['prestataire', 'stock', 'etat', 'dernier_ravitaillement'], ...svc.stocks().map((s) => [s.nom, s.stock, s.etat, s.dernier_ravitaillement])]),
+      return send(res, 200, csv([['prestataire', 'stock', 'etat', 'dernier_ravitaillement'], ...(await svc.stocks()).map((s) => [s.nom, s.stock, s.etat, s.dernier_ravitaillement])]),
         { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="stocks.csv"' });
     }
 
     if (m === 'POST' || m === 'PATCH' || m === 'PUT') {
       const b = await readBody(req);
       let r;
-      if (path === '/api/ravitaillements') r = svc.ravitaillement(user, b);
-      else if (path === '/api/implantations') r = svc.implantation(user, b);
-      else if (path === '/api/transferts') r = svc.transfert(user, b);
-      else if (path === '/api/prets') r = svc.pret(user, b);
-      else if (path === '/api/regularisations') r = svc.regularisation(user, b);
-      else if (path === '/api/odoo') r = svc.majOdoo(user, b);
-      else if (path === '/api/utilisateurs') r = svc.creerUtilisateur(user, b);
-      else if (path === '/api/prestataires') r = svc.ajouterPrestataire(user, b.nom);
-      else if (path === '/api/parametres') r = svc.majParams(user, b);
-      else if (path === '/api/push/abonner') r = push.abonner(user, b.subscription, req.headers['user-agent']);
-      else if (path === '/api/push/desabonner') r = push.desabonner(user, b.endpoint);
+      if (path === '/api/ravitaillements') r = await svc.ravitaillement(user, b);
+      else if (path === '/api/implantations') r = await svc.implantation(user, b);
+      else if (path === '/api/transferts') r = await svc.transfert(user, b);
+      else if (path === '/api/prets') r = await svc.pret(user, b);
+      else if (path === '/api/regularisations') r = await svc.regularisation(user, b);
+      else if (path === '/api/odoo') r = await svc.majOdoo(user, b);
+      else if (path === '/api/utilisateurs') r = await svc.creerUtilisateur(user, b);
+      else if (path === '/api/prestataires') r = await svc.ajouterPrestataire(user, b.nom);
+      else if (path === '/api/parametres') r = await svc.majParams(user, b);
+      else if (path === '/api/push/abonner') r = await push.abonner(user, b.subscription, req.headers['user-agent']);
+      else if (path === '/api/push/desabonner') r = await push.desabonner(user, b.endpoint);
       else if (path === '/api/push/test') r = await push.tester(user);
       else if (path === '/api/alertes/test') {
         need(user, '*'); r = { livre_a: notify({ type: 'alerte', alerte: { id: 0, nom: 'TEST', stock: 0, message: 'TEST – notification de test du système d\'alertes.' } }) };
       } else {
         let mm;
-        if ((mm = /^\/api\/prets\/(\d+)\/retour$/.exec(path))) r = svc.retourPret(user, mm[1], b);
-        else if ((mm = /^\/api\/operations\/(\d+)\/annuler$/.exec(path))) r = svc.annuler(user, mm[1], b.motif);
-        else if ((mm = /^\/api\/utilisateurs\/(\d+)\/revoquer$/.exec(path))) r = svc.revoquerSessions(user, mm[1]);
-        else if ((mm = /^\/api\/utilisateurs\/(\d+)$/.exec(path))) r = svc.majUtilisateur(user, mm[1], b);
-        else if ((mm = /^\/api\/prestataires\/(\d+)$/.exec(path))) r = svc.majPrestataire(user, mm[1], b);
+        if ((mm = /^\/api\/prets\/(\d+)\/retour$/.exec(path))) r = await svc.retourPret(user, mm[1], b);
+        else if ((mm = /^\/api\/operations\/(\d+)\/annuler$/.exec(path))) r = await svc.annuler(user, mm[1], b.motif);
+        else if ((mm = /^\/api\/utilisateurs\/(\d+)\/revoquer$/.exec(path))) r = await svc.revoquerSessions(user, mm[1]);
+        else if ((mm = /^\/api\/utilisateurs\/(\d+)$/.exec(path))) r = await svc.majUtilisateur(user, mm[1], b);
+        else if ((mm = /^\/api\/prestataires\/(\d+)$/.exec(path))) r = await svc.majPrestataire(user, mm[1], b);
       }
       if (r === undefined) throw new AppError('NOT_FOUND', 'Route inconnue.', 404);
       return send(res, 200, r);
@@ -188,9 +187,11 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  mkdirSync(join(ROOT, 'data'), { recursive: true });
-  const db = openDb(env('DB_PATH', join(ROOT, 'data', 'gestion.db')));
-  if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) { console.log('Base vide : lancez d\'abord « npm run seed ».'); process.exit(1); }
+  const url = env('DATABASE_URL', 'pglite:data/pgdata'); // sans DATABASE_URL : PostgreSQL embarqué (PGlite) dans data/pgdata
+  const db = await openDb(url);
+  if (!(await db.get('SELECT 1 FROM users LIMIT 1'))) { console.log('Base vide : lancez d\'abord « npm run seed ».'); process.exit(1); }
   const port = Number(env('PORT', 5000)), host = env('HOST', '127.0.0.1');
-  createApp(db).server.listen(port, host, () => console.log(`Application disponible sur http://${host}:${port}`));
+  createApp(db).server.listen(port, host, () => console.log(`Application disponible sur http://${host}:${port} (base : ${db.type === 'postgres' ? 'PostgreSQL' : 'PGlite embarqué'})`));
+  const arret = async () => { await db.close(); process.exit(0); };
+  process.on('SIGINT', arret); process.on('SIGTERM', arret);
 }
