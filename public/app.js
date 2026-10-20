@@ -83,16 +83,25 @@ function renderLogin() {
 }
 
 // ---------- Aides UI ----------
-const tagEtat = (e) => `<span class="tag ${e}">${e}</span>`;
+const tagEtat = (e) => `<span class="tag ${e}">${{ CONFORME: 'Conforme', VIGILANCE: 'Vigilance', CRITIQUE: 'Critique', ANOMALIE: 'Anomalie' }[e] || e}</span>`;
 function table(cols, rows, empty = 'Aucune donnée.') {
   return `<div class="tw"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${
     rows.length ? rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${cols.length}">${empty}</td></tr>`}</tbody></table></div>`;
 }
 function prestOptions(list, sel) { return list.map((p) => `<option value="${p.id}" ${p.id == sel ? 'selected' : ''}>${esc(p.nom)}${p.stock !== undefined ? ` (${p.stock})` : ''}</option>`).join(''); }
-function bars(stocks, seuils) {
-  const max = Math.max(1, ...stocks.map((s) => Math.abs(s.stock)));
-  const col = { CONFORME: 'var(--ok)', VIGILANCE: 'var(--warn)', CRITIQUE: 'var(--bad)', ANOMALIE: 'var(--dark)' };
-  return stocks.map((s) => `<div class="bar"><span class="n">${esc(s.nom)}</span><span class="t"><div style="width:${Math.abs(s.stock) / max * 100}%;background:${col[s.etat]}"></div></span><span class="v">${s.stock}</span></div>`).join('');
+const ETAT_TXT = { CONFORME: 'Conforme', VIGILANCE: 'Vigilance', CRITIQUE: 'Critique', ANOMALIE: 'Anomalie (négatif)' };
+let jaugesAnimees = false; // l'animation d'entrée ne joue qu'une fois, pas à chaque synchronisation
+function jauges(stocks, seuils) {
+  // Échelle commune : les seuils tombent au même endroit sur toutes les lignes.
+  const max = Math.max(seuils.vigilance * 1.6, ...stocks.map((s) => s.stock), 1);
+  const pos = (v) => Math.min(100, Math.max(0, v / max * 100));
+  const html = `<div class="reperes"><span></span><div class="echelle">
+      <span style="left:${pos(seuils.critique)}%">${seuils.critique}</span><span style="left:${pos(seuils.vigilance)}%">${seuils.vigilance}</span></div><span></span><span></span></div>`
+    + stocks.map((s) => `<div class="jauge etat-${s.etat}"><span class="nom" title="${esc(s.nom)}">${esc(s.nom)}</span>
+      <div class="piste" role="img" aria-label="${esc(s.nom)} : ${s.stock} poteaux, ${ETAT_TXT[s.etat]}"><i class="rempli" style="--w:${pos(Math.max(s.stock, 0))}%"></i><b class="rep" style="left:${pos(seuils.critique)}%"></b><b class="rep" style="left:${pos(seuils.vigilance)}%"></b></div>
+      <span class="val">${s.stock}</span><span class="etat-txt">${ETAT_TXT[s.etat]}</span></div>`).join('');
+  const anime = jaugesAnimees ? '' : ' anime'; jaugesAnimees = true;
+  return `<div class="${anime.trim()}">${html}<p class="live">Repères : jusqu'à ${seuils.critique} poteaux, stock critique ; jusqu'à ${seuils.vigilance}, vigilance.</p></div>`;
 }
 function evolution(ev) {
   if (!ev.length) return '<p class="live">Aucune implantation sur 30 jours.</p>';
@@ -110,7 +119,11 @@ const b64ToBytes = (b64) => { const p = '='.repeat((4 - (b64.length % 4)) % 4), 
 
 async function enregistrerSW() {
   if (!('serviceWorker' in navigator)) return null;
-  try { const reg = await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready; return reg; } catch { return null; }
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 4000))]); // ne jamais bloquer la page si le service worker tarde
+    return reg;
+  } catch { return null; }
 }
 async function renderPush() {
   const box = $('#pushbox'); if (!box) return;
@@ -152,23 +165,26 @@ async function renderPush() {
 const PAGES = {
   async dashboard() {
     const d = await api('/dashboard');
-    const o = d.odoo;
+    const o = d.odoo, ind = d.indicateurs;
+    const heure = new Date(d.synchro).toLocaleTimeString('fr-FR');
     return `
-    <div class="cards">
-      <div class="card"><h3>Stock Odoo</h3><div class="big">${o ? o.disponible : '—'}</div>
-        ${o ? `<dl><dt>Dernier stock de référence</dt><dd>${o.reference}</dd><dt>Entrées physiques (depuis réf.)</dt><dd>+${o.entrees}</dd><dt>Sorties physiques (depuis réf.)</dt><dd>−${o.sorties}</dd><dt>Dernière mise à jour</dt><dd>${fmtTs(o.maj)}</dd></dl>` : '<p class="live">Aucune référence : saisissez la mise à jour du stock Odoo.</p>'}</div>
-      <div class="card"><h3>Stock terrain</h3><div class="big">${d.terrain.total}</div>
-        <dl><dt>Prestataires en stock critique</dt><dd>${d.terrain.critiques}</dd><dt>Total des implantations</dt><dd>${d.terrain.implantations}</dd><dt>Total des ravitaillements</dt><dd>${d.terrain.ravitaillements}</dd><dt>Transferts</dt><dd>${d.terrain.transferts}</dd></dl></div>
-      <div class="card"><h3>Stock total</h3><div class="big">${d.total.valeur ?? '—'}</div>
-        ${d.total.avertissement ? `<div class="warn">⚠ ${esc(d.total.avertissement)}</div>` : '<p class="live">Odoo + terrain (stocks distincts confirmés)</p>'}</div>
-    </div>
-    <div class="kpis">${[['Implantés aujourd\'hui', d.indicateurs.aujourdhui], ['Cette semaine', d.indicateurs.semaine], ['Ce mois', d.indicateurs.mois],
-      ['Prêts en cours', d.indicateurs.prets_en_cours], ['Reste à restituer', d.indicateurs.reste_a_restituer], ['Dernière synchro', new Date(d.synchro).toLocaleTimeString('fr-FR')]]
-      .map(([l, v]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join('')}</div>
-    <div class="grid2"><div class="card"><h3>Stock par prestataire</h3>${bars(d.stocks, d.seuils)}
-      <p class="live">Critique ≤ ${d.seuils.critique} · Vigilance ≤ ${d.seuils.vigilance}</p></div>
-      <div class="card"><h3>Implantations – 30 derniers jours</h3>${evolution(d.evolution)}</div></div>
-    <h3 style="margin:16px 0 8px">Dernières opérations</h3>${histTable(d.dernieres, false)}`;
+    <section class="bilan" aria-label="Bilan des stocks">
+      <div class="terme ${o ? '' : 'absent'}"><span class="n">${o ? o.disponible : '—'}</span><span class="l">en stock Odoo</span>
+        <span class="s">${o ? `Référence ${o.reference} au ${esc(o.date_releve)}, +${o.entrees} −${o.sorties} depuis` : 'Aucune référence : saisissez le stock Odoo.'}</span></div>
+      <span class="op" aria-hidden="true">+</span>
+      <div class="terme"><span class="n">${d.terrain.total}</span><span class="l">chez les prestataires</span>
+        <span class="s">${d.terrain.critiques ? `${d.terrain.critiques} en stock critique` : 'Aucun stock critique'}</span></div>
+      <span class="op" aria-hidden="true">=</span>
+      <div class="terme total ${d.total.valeur == null ? 'absent' : ''}"><span class="n">${d.total.valeur ?? '—'}</span><span class="l">stock total</span>
+        <span class="s">${d.total.valeur == null ? 'Non additionné : voir ci-dessous' : 'Odoo et terrain sont distincts'}</span></div>
+    </section>
+    ${d.total.avertissement ? `<div class="warn">${esc(d.total.avertissement)}</div>` : ''}
+    <section class="jauges"><h2>Stock par prestataire</h2>${jauges(d.stocks, d.seuils)}</section>
+    <dl class="faits">${[['implantés aujourd\'hui', ind.aujourdhui], ['cette semaine', ind.semaine], ['ce mois', ind.mois], ['posés au total', d.terrain.implantations],
+      ['ravitaillés au total', d.terrain.ravitaillements], ['transferts', d.terrain.transferts], ['prêts en cours', ind.prets_en_cours], ['à restituer', ind.reste_a_restituer]]
+      .map(([l, v]) => `<div><dd>${v}</dd><dt>${l}</dt></div>`).join('')}</dl>
+    <div class="grid2"><section><h2>Implantations des 30 derniers jours</h2>${evolution(d.evolution)}</section>
+      <section><h2>Dernières opérations</h2>${table(['Date', 'Opération', 'Détail'], d.dernieres.slice(0, 6).map((o) => [esc(o.date_op), esc(TYPES[o.type] || o.type) + (o.statut === 'ANNULE' ? ' (annulée)' : ''), o.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join(', ') || '—']), 'Aucune opération.')}<p class="live">Synchronisé à ${heure}</p></section></div>`;
   },
 
   async stocks() {
