@@ -26,7 +26,7 @@ Ne prenez **pas** les formules gratuites en production : l'application s'endormi
 3. Render lit `render.yaml` et vous demande les secrets :
    - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` : depuis votre `.env`.
    - `VAPID_SUBJECT` : `mailto:` suivi d'une adresse réelle (ex. `mailto:contact@votre-entreprise.ci`).
-   - `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` : des valeurs **temporaires** (mot de passe de 8 caractères minimum). Elles ne servent qu'à démarrer sur une base vide ; l'étape 2 les remplace par vos vrais comptes.
+   - `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` : des valeurs **temporaires** (mot de passe de 10 caractères minimum). Elles ne servent qu'à démarrer sur une base vide ; l'étape 2 les remplace par vos vrais comptes.
 4. **Apply**. Render crée la base `poteaux-db` puis l'application `poteaux-web` et lance le premier déploiement (quelques minutes).
 5. Quand l'état passe à **Live**, ouvrez l'adresse `https://poteaux-web-xxxx.onrender.com` (visible en haut de la page du service). Vous voyez l'écran de connexion avec le logo.
 

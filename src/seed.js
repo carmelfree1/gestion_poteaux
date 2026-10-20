@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
-import { createService, hashPassword } from './service.js';
+import { createService } from './service.js';
+import { hacher, verifierRegle } from './motdepasse.js';
 
 const TAB = String.fromCharCode(9), NL = String.fromCharCode(10);
 const comptesConfigures = () => [
@@ -16,9 +17,9 @@ export async function creerComptes(db, motsDePasse = {}) {
   const out = [];
   for (const [nom, email, role, pwEnv] of comptesConfigures()) {
     if (await db.get('SELECT 1 FROM users WHERE email=?', email)) continue;
-    const pw = motsDePasse[role] ?? pwEnv ?? randomBytes(9).toString('base64url');
-    if (pw.length < 8) throw new Error(`Mot de passe trop court pour ${email} (8 caractères minimum).`);
-    await db.run('INSERT INTO users(nom,email,role,pass_hash,alertes) VALUES (?,?,?,?,?) ON CONFLICT (email) DO NOTHING', nom, email, role, hashPassword(pw), 1);
+    const pw = motsDePasse[role] ?? pwEnv ?? randomBytes(12).toString('base64url');
+    const regle = verifierRegle(pw); if (regle) throw new Error(`${email} : ${regle}`);
+    await db.run('INSERT INTO users(nom,email,role,pass_hash,alertes) VALUES (?,?,?,?,?) ON CONFLICT (email) DO NOTHING', nom, email, role, await hacher(pw), 1);
     out.push({ nom, email, role, mot_de_passe: pw, genere: !pwEnv && !motsDePasse[role] });
   }
   return out;

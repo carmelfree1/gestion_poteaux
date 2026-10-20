@@ -37,7 +37,7 @@ const dechiffre = (recu, ap) => JSON.parse(ece.decrypt(recu.body, { version: 'ae
 
 async function monter({ configure = true, retryDelays = [0, 5, 5] } = {}) {
   const db = await baseVide();
-  await creerComptes(db, { super_admin: 'xxxxxxxx', admin: 'xxxxxxxx' });
+  await creerComptes(db, { super_admin: 'xxxxxxxxxx', admin: 'xxxxxxxxxx' });
   const faux = await fauxService();
   const app = createApp(db, { pushOptions: {
     ...(configure ? { publicKey: vapid.publicKey, privateKey: vapid.privateKey, subject: 'mailto:test@example.com' } : {}),
@@ -169,7 +169,7 @@ test('push API : abonnement authentifié, hôtes non autorisés refusés (SSRF),
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const nu = await fetch(base + '/api/push/cle'); assert.equal(nu.status, 401);
-    const l = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@local.test', mot_de_passe: 'xxxxxxxx' }) });
+    const l = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@local.test', mot_de_passe: 'xxxxxxxxxx' }) });
     const cookie = l.headers.get('set-cookie').split(';')[0];
     const call = async (path, method = 'GET', body) => { const r = await fetch(base + '/api' + path, { method, headers: { 'Content-Type': 'application/json', cookie }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, data: await r.json() }; };
     assert.deepEqual((await call('/push/cle')).data, { configure: true, cle: vapid.publicKey });

@@ -1,17 +1,19 @@
 import http from 'node:http';
-import { readFileSync, existsSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
-import { extname, join, normalize, dirname } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { randomBytes, createHash } from 'node:crypto';
+import { extname, join, normalize, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env } from './env.js';
 import { openDb } from './db.js';
-import { createService, AppError, checkPassword, can } from './service.js';
+import { createService, AppError, can } from './service.js';
+import { verifier, hacher, doitEtreRehache, HASH_FACTICE } from './motdepasse.js';
 import { createPush } from './push.js';
 import { creerComptes } from './seed.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = join(ROOT, 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const hashToken = (t) => createHash('sha256').update(String(t)).digest('hex');
 const SESSION_MS = Number(env('SESSION_HOURS', 12)) * 3600 * 1000;
 
 export function pushDepuisEnv() {
@@ -37,7 +39,13 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     }
     return n;
   };
-  const svc = createService(db, { notify, onAlert: (a) => push.envoyerAlerte(a) });
+  // Ferme les flux temps réel (déconnexion, mot de passe changé, compte désactivé). « sauf » = jeton de session à conserver.
+  const fermerFlux = ({ userId, token, sauf }) => {
+    for (const c of [...clients]) {
+      if ((token && c.user.token === token) || (userId && c.user.id === userId && c.user.token !== sauf)) { try { c.res.end(); } catch {} clients.delete(c); }
+    }
+  };
+  const svc = createService(db, { notify, onAlert: (a) => push.envoyerAlerte(a), onSessionsFermees: (userId, sauf) => fermerFlux({ userId, sauf }) });
   // Derriere un tunnel / reverse proxy HTTPS : n'activer TRUST_PROXY=1 que si le serveur n'est joignable QUE par ce proxy
   // (HOST=127.0.0.1). Sinon un client pourrait falsifier son adresse IP.
   const clientIp = (req) => {
@@ -52,26 +60,42 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
   const estHttps = (req) => trustProxy && req.headers['x-forwarded-proto'] === 'https';
   const cookieSession = (req, valeur, secondes) =>
     `sid=${valeur}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${secondes}${estHttps(req) ? '; Secure' : ''}`;
-  const tentatives = new Map(); // essais de connexion par adresse IP
-  const tentativesCompte = new Map(); // essais de connexion par e-mail (existant ou non : on ne révèle rien)
-  const purger = (m) => { if (m.size > 5000) for (const [k, v] of m) if (v.until < Date.now() && v.n === 0) m.delete(k); };
+  const FENETRE = 15 * 60 * 1000;
+  const tentatives = new Map(), tentativesCompte = new Map();   // par adresse IP / par e-mail : { n, until, debut }
+  const lire = (m, k) => {
+    const e = m.get(k), t = Date.now();
+    return !e || (e.until < t && t - e.debut > FENETRE) ? { n: 0, until: 0, debut: t } : e;
+  };
+  const purger = (m) => {
+    if (m.size < 2000) return;
+    const t = Date.now(); for (const [k, v] of m) if (v.until < t && t - v.debut > FENETRE) m.delete(k);
+    while (m.size > 10000) m.delete(m.keys().next().value);
+  };
 
   const userFromReq = async (req) => {
     const m = /(?:^|;\s*)sid=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '');
     if (!m) return null;
-    const s = await db.get('SELECT s.token, u.id AS user_id, u.nom, u.email, u.role, u.son, u.alertes FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.actif=1', m[1], Date.now());
-    return s ? { id: s.user_id, nom: s.nom, email: s.email, role: s.role, son: s.son, alertes: s.alertes, token: m[1] } : null;
+    const jeton = hashToken(m[1]);
+    const s = await db.get('SELECT s.token, u.id AS user_id, u.nom, u.email, u.role, u.son, u.alertes FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.actif=1', jeton, Date.now());
+    return s ? { id: s.user_id, nom: s.nom, email: s.email, role: s.role, son: s.son, alertes: s.alertes, token: jeton } : null;
   };
   const readBody = (req) => new Promise((ok, ko) => {
-    let d = ''; req.on('data', (c) => { d += c; if (d.length > 1e6) { ko(new AppError('TAILLE', 'Requête trop grande.', 413)); req.destroy(); } });
-    req.on('end', () => { try { ok(d ? JSON.parse(d) : {}); } catch { ko(new AppError('JSON', 'Corps JSON invalide.')); } });
+    const morceaux = []; let taille = 0;
+    req.on('data', (c) => { taille += c.length; if (taille > 1e6) { ko(new AppError('TAILLE', 'Requête trop grande.', 413)); req.destroy(); return; } morceaux.push(c); });
+    req.on('end', () => {
+      try { const d = Buffer.concat(morceaux).toString('utf8'); const v = d ? JSON.parse(d) : {}; ok(v && typeof v === 'object' && !Array.isArray(v) ? v : {}); }
+      catch { ko(new AppError('JSON', 'Corps JSON invalide.')); }
+    });
+    req.on('error', () => ko(new AppError('JSON', 'Requête interrompue.')));
   });
   const send = (res, code, body, headers = {}) => {
     const isStr = typeof body === 'string';
     res.writeHead(code, { 'Content-Type': isStr ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
     res.end(isStr ? body : JSON.stringify(body));
   };
-  const csv = (rows) => '﻿' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\n');
+  // Une cellule texte qui commence par = + - @ serait exécutée comme formule par Excel : on la préfixe d'une apostrophe (les nombres restent des nombres).
+  const cellule = (c) => { let t = String(c ?? ''); if (typeof c === 'string' && /^[=+\-@\t\r]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
+  const csv = (rows) => '\ufeff' + rows.map((r) => r.map(cellule).join(';')).join('\n');
 
   async function api(req, res, url) {
     const path = url.pathname, m = req.method, q = Object.fromEntries(url.searchParams);
@@ -79,11 +103,12 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     if (path === '/api/login' && m === 'POST') {
       const b = await readBody(req);
       const ip = clientIp(req), appareil = req.headers['user-agent'], email = String(b.email || '').toLowerCase().slice(0, 200);
-      const t = tentatives.get(ip) ?? { n: 0, until: 0 };
-      const tc = tentativesCompte.get(email) ?? { n: 0, until: 0 };
+      const t = lire(tentatives, ip), tc = lire(tentativesCompte, email);
       if (t.until > Date.now() || tc.until > Date.now()) { await svc.logConnexion('BLOQUE', { email, ip, appareil, detail: tc.until > Date.now() ? 'trop de tentatives sur ce compte' : 'trop de tentatives' }); throw new AppError('TROP_ESSAIS', 'Trop de tentatives. Réessayez dans une minute.', 429); }
       const u = await db.get('SELECT * FROM users WHERE email=?', email);
-      if (!u || !u.actif || !checkPassword(String(b.mot_de_passe || ''), u.pass_hash)) {
+      const mdp = typeof b.mot_de_passe === 'string' ? b.mot_de_passe : '';
+      const valide = await verifier(mdp, u?.pass_hash ?? HASH_FACTICE); // même travail pour un compte inconnu : le temps de réponse ne révèle pas si un compte existe
+      if (!u || !u.actif || !valide) {
         t.n++; if (t.n >= 5) { t.n = 0; t.until = Date.now() + 60000; } tentatives.set(ip, t);
         tc.n++; if (tc.n >= 10) { tc.n = 0; tc.until = Date.now() + 600000; } tentativesCompte.set(email, tc);
         purger(tentatives); purger(tentativesCompte);
@@ -92,8 +117,9 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       }
       tentatives.delete(ip); tentativesCompte.delete(email);
       await svc.logConnexion('CONNEXION', { email, user_id: u.id, ip, appareil });
+      if (doitEtreRehache(u.pass_hash)) await db.run('UPDATE users SET pass_hash=? WHERE id=?', await hacher(mdp), u.id); // ancien format : durci à la connexion
       const token = randomBytes(32).toString('base64url');
-      await db.run('INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)', token, u.id, Date.now() + SESSION_MS);
+      await db.run('INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)', hashToken(token), u.id, Date.now() + SESSION_MS);
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookieSession(req, token, SESSION_MS / 1000) });
     }
     const user = await userFromReq(req);
@@ -103,12 +129,15 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
 
     if (path === '/api/logout' && m === 'POST') {
       await db.run('DELETE FROM sessions WHERE token=?', user.token);
+      fermerFlux({ token: user.token });
       await svc.logConnexion('DECONNEXION', { email: user.email, user_id: user.id, ip: clientIp(req), appareil: req.headers['user-agent'] });
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookieSession(req, '', 0) });
     }
     if (path === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write('retry: 2000\n\n');
+      const siens = [...clients].filter((x) => x.user.id === user.id);
+      if (siens.length >= 5) { try { siens[0].res.end(); } catch {} clients.delete(siens[0]); }
       const c = { res, user }; clients.add(c);
       const ping = setInterval(() => res.write(': ping\n\n'), 25000);
       req.on('close', () => { clearInterval(ping); clients.delete(c); });
@@ -121,35 +150,38 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       return send(res, 200, { ok: true });
     }
     need(user, 'lire');
-    if (path === '/api/push/cle') return send(res, 200, { configure: push.configured, cle: push.publicKey });
-    if (path === '/api/push/appareils') return send(res, 200, await push.appareils(user.id));
-    if (path === '/api/push/envois') { need(user, 'super'); return send(res, 200, await push.envois()); }
-    if (path === '/api/dashboard') return send(res, 200, await svc.dashboard());
-    if (path === '/api/stocks') return send(res, 200, await svc.stocks());
-    if (path === '/api/prestataires' && m === 'GET') return send(res, 200, await db.all('SELECT * FROM prestataires ORDER BY nom'));
-    if (path === '/api/historique') return send(res, 200, await svc.history(q));
-    if (path === '/api/prets') return send(res, 200, await svc.listPrets());
-    if (path === '/api/alertes') return send(res, 200, await svc.listAlertes());
-    if (path === '/api/odoo/refs') return send(res, 200, await svc.listRefs());
-    if (path === '/api/verif') return send(res, 200, await svc.verifier());
-    if (path === '/api/utilisateurs' && m === 'GET') return send(res, 200, await svc.listUtilisateurs(user));
-    if (path === '/api/audit/connexions') return send(res, 200, await svc.listConnexions(user, q));
-    if (path === '/api/audit/actions') return send(res, 200, await svc.listAudit(user, q));
-    if (path === '/api/audit/sessions') return send(res, 200, await svc.listSessions(user));
-    if (path === '/api/parametres' && m === 'GET') return send(res, 200, { ...(await svc.seuils()), odoo_terrain_distincts: await svc.param('odoo_terrain_distincts') });
-    if (path === '/api/export/historique.csv') {
-      need(user, '*');
-      const rows = [['id', 'date', 'horodatage', 'type', 'statut', 'prestataire', 'portee', 'variation', 'avant', 'apres', 'utilisateur', 'commentaire', 'reference']];
-      for (const o of await svc.history({ ...q, limit: 1000 })) for (const l of o.lignes.length ? o.lignes : [{}])
-        rows.push([o.id, o.date_op, o.ts, o.type, o.statut, l.prestataire, l.scope, l.delta, l.avant, l.apres, o.user_nom, o.commentaire, o.reference_doc]);
-      return send(res, 200, csv(rows), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="historique.csv"' });
-    }
-    if (path === '/api/export/stocks.csv') {
-      need(user, '*');
-      return send(res, 200, csv([['prestataire', 'stock', 'etat', 'dernier_ravitaillement'], ...(await svc.stocks()).map((s) => [s.nom, s.stock, s.etat, s.dernier_ravitaillement])]),
-        { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="stocks.csv"' });
-    }
+    // Routes de LECTURE : uniquement GET/HEAD. Sans cette garde, « POST /api/prets » était intercepté par la lecture et ne créait jamais de prêt.
+    if (m === 'GET' || m === 'HEAD') {
+      if (path === '/api/push/cle') return send(res, 200, { configure: push.configured, cle: push.publicKey });
+      if (path === '/api/push/appareils') return send(res, 200, await push.appareils(user.id));
+      if (path === '/api/push/envois') { need(user, 'super'); return send(res, 200, await push.envois()); }
+      if (path === '/api/dashboard') return send(res, 200, await svc.dashboard());
+      if (path === '/api/stocks') return send(res, 200, await svc.stocks());
+      if (path === '/api/prestataires' && m === 'GET') return send(res, 200, await db.all('SELECT * FROM prestataires ORDER BY nom'));
+      if (path === '/api/historique') return send(res, 200, await svc.history(q));
+      if (path === '/api/prets') return send(res, 200, await svc.listPrets());
+      if (path === '/api/alertes') return send(res, 200, await svc.listAlertes());
+      if (path === '/api/odoo/refs') return send(res, 200, await svc.listRefs());
+      if (path === '/api/verif') return send(res, 200, await svc.verifier());
+      if (path === '/api/utilisateurs' && m === 'GET') return send(res, 200, await svc.listUtilisateurs(user));
+      if (path === '/api/audit/connexions') return send(res, 200, await svc.listConnexions(user, q));
+      if (path === '/api/audit/actions') return send(res, 200, await svc.listAudit(user, q));
+      if (path === '/api/audit/sessions') return send(res, 200, await svc.listSessions(user));
+      if (path === '/api/parametres' && m === 'GET') return send(res, 200, { ...(await svc.seuils()), odoo_terrain_distincts: await svc.param('odoo_terrain_distincts') });
+      if (path === '/api/export/historique.csv') {
+        need(user, '*');
+        const rows = [['id', 'date', 'horodatage', 'type', 'statut', 'prestataire', 'portee', 'variation', 'avant', 'apres', 'utilisateur', 'commentaire', 'reference']];
+        for (const o of await svc.history({ ...q, limit: 1000 })) for (const l of o.lignes.length ? o.lignes : [{}])
+          rows.push([o.id, o.date_op, o.ts, o.type, o.statut, l.prestataire, l.scope, l.delta, l.avant, l.apres, o.user_nom, o.commentaire, o.reference_doc]);
+        return send(res, 200, csv(rows), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="historique.csv"' });
+      }
+      if (path === '/api/export/stocks.csv') {
+        need(user, '*');
+        return send(res, 200, csv([['prestataire', 'stock', 'etat', 'dernier_ravitaillement'], ...(await svc.stocks()).map((s) => [s.nom, s.stock, s.etat, s.dernier_ravitaillement])]),
+          { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="stocks.csv"' });
+      }
 
+    }
     if (m === 'POST' || m === 'PATCH' || m === 'PUT') {
       const b = await readBody(req);
       let r;
@@ -162,6 +194,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       else if (path === '/api/utilisateurs') r = await svc.creerUtilisateur(user, b);
       else if (path === '/api/prestataires') r = await svc.ajouterPrestataire(user, b.nom);
       else if (path === '/api/parametres') r = await svc.majParams(user, b);
+      else if (path === '/api/me/mot-de-passe') r = await svc.changerMotDePasse(user, b);
       else if (path === '/api/push/abonner') r = await push.abonner(user, b.subscription, req.headers['user-agent']);
       else if (path === '/api/push/desabonner') r = await push.desabonner(user, b.endpoint);
       else if (path === '/api/push/test') r = await push.tester(user);
@@ -187,13 +220,17 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     res.setHeader('Content-Security-Policy', CSP);
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (estHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     try {
       if (url.pathname.startsWith('/api/')) return await api(req, res, url);
       const rel = normalize(url.pathname === '/' ? '/index.html' : url.pathname).replace(/^([/\\])+/, '');
       const f = join(PUBLIC, rel);
-      if (!f.startsWith(PUBLIC) || !existsSync(f)) { res.writeHead(404); return res.end('Introuvable'); }
+      let ok = f.startsWith(PUBLIC + sep);              // « public/ » seulement (pas un dossier voisin « public-secret »)
+      try { ok = ok && statSync(f).isFile(); } catch { ok = false; }
+      if (!ok) { res.writeHead(404); return res.end('Introuvable'); }
       res.writeHead(200, { 'Content-Type': MIME[extname(f)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' });
       res.end(readFileSync(f));
     } catch (e) {
@@ -213,7 +250,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log('Base vide : comptes créés depuis l\'environnement :', crees.map((c) => c.email).join(', '));
   }
   const port = Number(env('PORT', 5000)), host = env('HOST', '127.0.0.1');
-  createApp(db).server.listen(port, host, () => console.log(`Application disponible sur http://${host}:${port} (base : ${db.type === 'postgres' ? 'PostgreSQL' : 'PGlite embarqué'})`));
+  const app = createApp(db);
+  const nettoye = await app.svc.maintenance();
+  if (nettoye.sessions || nettoye.connexions) console.log(`Nettoyage : ${nettoye.sessions} session(s) expirée(s), ${nettoye.connexions} ancienne(s) connexion(s) supprimée(s).`);
+  setInterval(() => app.svc.maintenance().catch((e) => console.error('Maintenance :', e.message)), 24 * 3600 * 1000).unref();
+  app.server.listen(port, host, () => console.log(`Application disponible sur http://${host}:${port} (base : ${db.type === 'postgres' ? 'PostgreSQL' : 'PGlite embarqué'})`));
   const arret = async () => { await db.close(); process.exit(0); };
   process.on('SIGINT', arret); process.on('SIGTERM', arret);
 }

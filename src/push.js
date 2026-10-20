@@ -14,7 +14,10 @@ export function createPush(db, opts = {}) {
   const now = () => new Date().toISOString();
 
   function hostAllowed(endpoint) {
+    // Deux analyseurs d'adresses (WHATWG et url.parse de web-push) peuvent diverger sur « \\ » ou « @ » : on refuse tout ce qui est ambigu.
+    if (/[\\\s\u0000-\u001f]/.test(endpoint)) return false;
     let u; try { u = new URL(endpoint); } catch { return false; }
+    if (u.username || u.password) return false;
     if (u.protocol !== 'https:' && !(allowHttp && u.protocol === 'http:')) return false;
     return allowedHosts.some((h) => u.hostname === h || u.hostname.endsWith('.' + h));
   }

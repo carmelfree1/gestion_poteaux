@@ -11,7 +11,7 @@ async function setup() {
   const db = await baseVide();
   const events = [];
   const svc = createService(db, { notify: (e) => { events.push(e); return 1; } });
-  await creerComptes(db, { super_admin: 'xxxxxxxx', admin: 'xxxxxxxx' });
+  await creerComptes(db, { super_admin: 'xxxxxxxxxx', admin: 'xxxxxxxxxx' });
   const u = (role) => db.get('SELECT * FROM users WHERE role=?', role);
   // Deux roles seulement : les prestataires n'ont pas de compte. Alias conserves pour la lisibilite des scenarios.
   const admin = await u('admin');
@@ -190,7 +190,7 @@ test('10. permissions : sans compte ou sans droit, tout est refusé côté serve
   await rejette(svc.ravitaillement({ role: 'prestataire' }, { prestataire_id: P.ALPHA, quantite: 1 }), 'INTERDIT');
   await rejette(svc.majOdoo(undefined, { valeur: 10, date_releve: '2026-10-19' }), 'INTERDIT');
   // l'administrateur ne gère ni comptes, ni prestataires, ni audit
-  await rejette(svc.creerUtilisateur(users.admin, { nom: 'a', email: 'a@b.c', role: 'admin', mot_de_passe: '12345678' }), 'INTERDIT');
+  await rejette(svc.creerUtilisateur(users.admin, { nom: 'a', email: 'a@b.c', role: 'admin', mot_de_passe: '1234567890' }), 'INTERDIT');
   await rejette(svc.ajouterPrestataire(users.admin, 'X'), 'INTERDIT');
   await rejette(svc.listConnexions(users.admin), 'INTERDIT');
   assert.equal(await stock(svc, P.ALPHA), 50);
@@ -198,11 +198,11 @@ test('10. permissions : sans compte ou sans droit, tout est refusé côté serve
 
 test('seuls super_admin et admin existent', async () => {
   const { svc, users, db } = await setup();
-  await rejette(svc.creerUtilisateur(users.sup, { nom: 'A', email: 'a@x.test', role: 'agent', mot_de_passe: '12345678' }), 'USER');
-  await rejette(svc.creerUtilisateur(users.sup, { nom: 'A', email: 'a@x.test', role: 'lecteur', mot_de_passe: '12345678' }), 'USER');
+  await rejette(svc.creerUtilisateur(users.sup, { nom: 'A', email: 'a@x.test', role: 'agent', mot_de_passe: '1234567890' }), 'USER');
+  await rejette(svc.creerUtilisateur(users.sup, { nom: 'A', email: 'a@x.test', role: 'lecteur', mot_de_passe: '1234567890' }), 'USER');
   await assert.rejects(db.run("UPDATE users SET role='agent'")); // contrainte CHECK de la base
-  await svc.creerUtilisateur(users.sup, { nom: 'A', email: 'a@x.test', role: 'admin', mot_de_passe: '12345678' });
-  await rejette(svc.creerUtilisateur(users.sup, { nom: 'A2', email: 'A@x.test', role: 'admin', mot_de_passe: '12345678' }), 'USER'); // e-mail déjà pris (casse ignorée)
+  await svc.creerUtilisateur(users.sup, { nom: 'A', email: 'a@x.test', role: 'admin', mot_de_passe: '1234567890' });
+  await rejette(svc.creerUtilisateur(users.sup, { nom: 'A2', email: 'A@x.test', role: 'admin', mot_de_passe: '1234567890' }), 'USER'); // e-mail déjà pris (casse ignorée)
 });
 
 test('contrepassation : correction tracée, rien de supprimé, motif obligatoire', async () => {
@@ -255,7 +255,7 @@ test('11. import : doublons contrôlés, valeurs manquantes rejetées, rien inve
 
 test('super admin : seul lui gère comptes et prestataires ; l\'admin ne le peut plus', async () => {
   const { svc, users } = await setup();
-  const nouveau = { nom: 'N', email: 'n@x.test', role: 'admin', mot_de_passe: '12345678' };
+  const nouveau = { nom: 'N', email: 'n@x.test', role: 'admin', mot_de_passe: '1234567890' };
   await rejette(svc.creerUtilisateur(users.admin, nouveau), 'INTERDIT');
   await rejette(svc.ajouterPrestataire(users.admin, 'NOUVEAU'), 'INTERDIT');
   await rejette(svc.majUtilisateur(users.admin, users.agent.id, { role: 'admin' }), 'INTERDIT');
@@ -280,7 +280,7 @@ test('super admin : protections (dernier super admin, auto-désactivation, rôle
   await rejette(svc.majUtilisateur(users.sup, users.agent.id, { role: 'root' }), 'USER');
   await svc.majUtilisateur(users.sup, users.agent.id, { role: 'super_admin' });
   await svc.majUtilisateur(users.sup, users.agent.id, { role: 'admin' });
-  const { id } = await svc.creerUtilisateur(users.sup, { nom: 'S2', email: 's2@x.test', role: 'super_admin', mot_de_passe: '12345678' });
+  const { id } = await svc.creerUtilisateur(users.sup, { nom: 'S2', email: 's2@x.test', role: 'super_admin', mot_de_passe: '1234567890' });
   const s2 = { id, role: 'super_admin' };
   await svc.majUtilisateur(s2, users.sup.id, { actif: false }); // possible : il reste s2
   await rejette(svc.majUtilisateur(s2, id, { role: 'admin' }), 'USER'); // dernier super admin actif protégé

@@ -318,7 +318,19 @@ const PAGES = {
       <div><label>Seuil vigilance (≤)</label><input name="seuil_vigilance" type="number" min="0" value="${pa.vigilance}"></div></div>
       <label>Stock Odoo et stock terrain sont des stocks physiques distincts ?</label><select name="odoo_terrain_distincts"><option value="non" ${pa.odoo_terrain_distincts !== 'oui' ? 'selected' : ''}>Non confirmé (total masqué)</option><option value="oui" ${pa.odoo_terrain_distincts === 'oui' ? 'selected' : ''}>Confirmé distincts (total affiché)</option></select>
       <p class="err" id="pe"></p><button class="pri">Enregistrer</button></form>
+      <h3 style="margin-top:22px">Mon mot de passe</h3>
+      <form class="form" id="mf"><label>Mot de passe actuel</label><input name="actuel" type="password" autocomplete="current-password" required>
+        <label>Nouveau mot de passe (10 caractères minimum)</label><input name="nouveau" type="password" autocomplete="new-password" minlength="10" required>
+        <label>Confirmer le nouveau mot de passe</label><input name="confirmation" type="password" autocomplete="new-password" required>
+        <p class="err" id="me"></p><button class="pri">Changer mon mot de passe</button></form>
       <p class="live">Les comptes, les prestataires et l'audit de connexion sont gérés par le super administrateur.</p>`;
+    $('#mf').onsubmit = async (e) => {
+      e.preventDefault(); $('#me').textContent = '';
+      const v = Object.fromEntries(new FormData(e.target));
+      if (v.nouveau !== v.confirmation) { $('#me').textContent = 'Les deux nouveaux mots de passe ne sont pas identiques.'; return; }
+      try { await api('/me/mot-de-passe', { method: 'POST', body: { actuel: v.actuel, nouveau: v.nouveau } }); e.target.reset(); toast('Mot de passe changé. Vos autres appareils sont déconnectés.'); }
+      catch (er) { $('#me').textContent = er.message; }
+    };
     $('#pf').onsubmit = async (e) => { e.preventDefault(); try { await api('/parametres', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Paramètres enregistrés.'); } catch (er) { $('#pe').textContent = er.message; } };
   },
 
@@ -335,11 +347,11 @@ const PAGES = {
           `<input type="checkbox" data-u="${u.id}" data-k="actif" ${u.actif ? 'checked' : ''}>`, `<input type="checkbox" data-u="${u.id}" data-k="alertes" ${u.alertes ? 'checked' : ''}>`, u.push_appareils, fmtTs(u.derniere_connexion), u.sessions_actives,
           `<button data-pw="${u.id}" title="Nouveau mot de passe" aria-label="Nouveau mot de passe">${ico('key')}</button> <button data-rv="${u.id}" title="Fermer les sessions" aria-label="Fermer les sessions">${ico('log-out')}</button>`]))
         + `<form class="form" id="uf" style="margin-top:12px"><h3>Nouveau compte</h3><label>Nom</label><input name="nom" required><label>E-mail</label><input name="email" type="email" required>
-        <label>Rôle</label><select name="role">${roles.map((r) => `<option ${r === 'admin' ? 'selected' : ''}>${r}</option>`).join('')}</select><label>Mot de passe (8 caractères min.)</label><input name="mot_de_passe" type="password" minlength="8" required autocomplete="new-password">
+        <label>Rôle</label><select name="role">${roles.map((r) => `<option ${r === 'admin' ? 'selected' : ''}>${r}</option>`).join('')}</select><label>Mot de passe (10 caractères min.)</label><input name="mot_de_passe" type="password" minlength="8" required autocomplete="new-password">
         <p class="err" id="ue"></p><button class="pri">Créer le compte</button></form>`;
       $('#uf').onsubmit = async (e) => { e.preventDefault(); try { await api('/utilisateurs', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Compte créé.'); PAGES.super(el); } catch (er) { $('#ue').textContent = er.message; } };
       sp.querySelectorAll('[data-u]').forEach((i) => (i.onchange = async () => { try { await api('/utilisateurs/' + i.dataset.u, { method: 'PATCH', body: { [i.dataset.k]: i.type === 'checkbox' ? i.checked : i.value } }); toast('Compte mis à jour.'); PAGES.super(el); } catch (er) { toast(er.message); PAGES.super(el); } }));
-      sp.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = async () => { const pw = prompt('Nouveau mot de passe (8 caractères minimum) :'); if (!pw) return; try { await api('/utilisateurs/' + b.dataset.pw, { method: 'PATCH', body: { mot_de_passe: pw } }); toast('Mot de passe modifié.'); } catch (er) { toast(er.message); } }));
+      sp.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = async () => { const pw = prompt('Nouveau mot de passe (10 caractères minimum) :'); if (!pw) return; try { await api('/utilisateurs/' + b.dataset.pw, { method: 'PATCH', body: { mot_de_passe: pw } }); toast('Mot de passe modifié.'); } catch (er) { toast(er.message); } }));
       sp.querySelectorAll('[data-rv]').forEach((b) => (b.onclick = async () => { if (!confirm('Fermer toutes les sessions de ce compte ?')) return; const r = await api(`/utilisateurs/${b.dataset.rv}/revoquer`, { method: 'POST', body: {} }); toast(`${r.revoquees} session(s) fermée(s).`); PAGES.super(el); }));
     } else if (tab === 'prestataires') {
       const pr = await api('/prestataires');

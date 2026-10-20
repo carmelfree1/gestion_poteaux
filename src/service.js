@@ -1,4 +1,5 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { hacher, verifier as verifierMdp, verifierRegle } from './motdepasse.js'; // « verifier » existe aussi dans createService (cohérence du journal) : alias obligatoire
+export { hacher as hashPassword, verifier as checkPassword } from './motdepasse.js'; // asynchrones
 
 export class AppError extends Error {
   constructor(code, message, status = 400, extra = {}) {
@@ -12,22 +13,12 @@ export const PERMS = {
   admin: ['*'],                // toutes les operations de stock (les prestataires n'ont pas de compte)
 };
 // '*' = toutes les operations de gestion ; 'super' n'est jamais couvert par '*'
-export const can = (user, perm) => !!user && (PERMS[user.role]?.includes(perm) || (perm !== 'super' && PERMS[user.role]?.includes('*')));
+export const can = (user, perm) => !!user && Object.hasOwn(PERMS, user.role) && (PERMS[user.role].includes(perm) || (perm !== 'super' && PERMS[user.role].includes('*')));
 
 const TYPE_PERM = {
   RAVITAILLEMENT: 'ravitaillement', IMPLANTATION: 'implantation', TRANSFERT: 'transfert',
   PRET: 'pret', RETOUR_PRET: 'retour', REGUL_TERRAIN: 'regul_terrain', REGUL_ODOO: 'regul_odoo',
 };
-
-export function hashPassword(pw) {
-  const salt = randomBytes(16);
-  return `scrypt$${salt.toString('hex')}$${scryptSync(pw, salt, 32).toString('hex')}`;
-}
-export function checkPassword(pw, stored) {
-  const [, salt, hash] = stored.split('$');
-  const h = scryptSync(pw, Buffer.from(salt, 'hex'), 32);
-  return timingSafeEqual(h, Buffer.from(hash, 'hex'));
-}
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 // Verrou PostgreSQL (advisory, lié à la transaction) : une seule opération de stock à la fois, quel que soit le nombre de connexions.
@@ -36,7 +27,8 @@ const VERROU_STOCK = 7001;
 const idValide = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : null; };
 const estDoublon = (e) => e?.code === '23505' || /unique|duplicate key/i.test(e?.message ?? '');
 
-export function createService(db, { notify = () => 0, onAlert = null } = {}) {
+export function createService(db, { notify = () => 0, onAlert = null, onSessionsFermees = () => {} } = {}) {
+  const essaisMdp = new Map(); // essais de changement de mot de passe par utilisateur (session volée : pas de devinette du mot de passe actuel)
   const enAttente = new Set(); // envois push en cours (utile aux tests)
   const now = () => new Date().toISOString();
 
@@ -57,7 +49,14 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
   const qty = (v, nom = 'La quantité') => {
     const n = Number(v);
     if (!Number.isInteger(n) || n <= 0) throw new AppError('QUANTITE', `${nom} doit être un nombre entier positif.`);
+    if (n > 1_000_000) throw new AppError('QUANTITE', `${nom} est trop grande (1 000 000 maximum).`);
     return n;
+  };
+  const txt = (v, max, nom) => {
+    if (v == null || v === '') return null;
+    const t = String(v);
+    if (t.length > max) throw new AppError('TEXTE', `${nom} est trop long (${max} caractères maximum).`);
+    return t;
   };
   const dateOk = (v) => {
     const d = v || todayStr();
@@ -147,7 +146,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     const q = qty(b.quantite), p = await prest(b.prestataire_id), date = dateOk(b.date);
     const source = b.source === 'ODOO' ? 'ODOO' : 'EXTERNE';
     return run((pend) => applyOp({
-      type: 'RAVITAILLEMENT', cle: b.cle, date, user, commentaire: b.commentaire, doc: b.reference,
+      type: 'RAVITAILLEMENT', cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), doc: txt(b.reference, 100, 'La référence'),
       lignes: [...(source === 'ODOO' ? [{ scope: 'ODOO', delta: -q }] : []), { scope: 'TERRAIN', prestataire_id: p.id, delta: q }],
     }, pend));
   }
@@ -155,7 +154,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     need(user, 'implantation');
     const q = qty(b.quantite, 'Le nombre de poteaux implantés'), p = await prest(b.prestataire_id), date = dateOk(b.date);
     return run((pend) => applyOp({
-      type: 'IMPLANTATION', cle: b.cle, date, user, commentaire: b.commentaire,
+      type: 'IMPLANTATION', cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'),
       lignes: [{ scope: 'TERRAIN', prestataire_id: p.id, delta: -q }],
     }, pend));
   }
@@ -164,7 +163,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     const q = qty(b.quantite), d = await prest(b.donneur_id), r = await prest(b.receveur_id), date = dateOk(b.date);
     if (d.id === r.id) throw new AppError('TRANSFERT', 'Le donneur et le receveur doivent être différents.');
     return run((pend) => applyOp({
-      type: 'TRANSFERT', cle: b.cle, date, user, commentaire: b.commentaire, doc: b.reference,
+      type: 'TRANSFERT', cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), doc: txt(b.reference, 100, 'La référence'),
       lignes: [{ scope: 'TERRAIN', prestataire_id: d.id, delta: -q }, { scope: 'TERRAIN', prestataire_id: r.id, delta: q }],
     }, pend));
   }
@@ -173,13 +172,14 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     const q = qty(b.quantite), date = dateOk(b.date);
     if (!b.beneficiaire?.trim()) throw new AppError('PRET', 'Le bénéficiaire est obligatoire.');
     const source = b.source === 'AUTRE' ? 'AUTRE' : 'ODOO';
+    const benef = txt(b.beneficiaire.trim(), 100, 'Le bénéficiaire'), activite = txt(b.activite, 100, 'L\'activité'), comm = txt(b.commentaire, 500, 'Le commentaire');
     return run(async (pend) => {
       if (b.cle && await db.get('SELECT 1 FROM ops WHERE cle=?', b.cle)) return applyOp({ cle: b.cle }, pend);
       const n = (await db.get('SELECT COUNT(*)+1 n FROM prets')).n;
       const pid = await db.insert(`INSERT INTO prets(ref,ts,date_pret,beneficiaire,activite,quantite,source,user_id,commentaire)
-        VALUES (?,?,?,?,?,?,?,?,?)`, `PRET-${String(n).padStart(4, '0')}`, now(), date, b.beneficiaire.trim(), b.activite ?? null, q, source, user.id, b.commentaire ?? null);
+        VALUES (?,?,?,?,?,?,?,?,?)`, `PRET-${String(n).padStart(4, '0')}`, now(), date, benef, activite, q, source, user.id, comm);
       return { ...(await applyOp({
-        type: 'PRET', cle: b.cle, date, user, commentaire: b.commentaire, pret_id: pid,
+        type: 'PRET', cle: b.cle, date, user, commentaire: comm, pret_id: pid,
         lignes: source === 'ODOO' ? [{ scope: 'ODOO', delta: -q }] : [],
       }, pend)), pret_id: pid };
     });
@@ -196,7 +196,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
       const reste = p.quantite - p.restitue;
       if (q > reste) throw new AppError('RETOUR', `Restitution supérieure au solde restant (${reste}).`, 409, { reste });
       const r = await applyOp({
-        type: 'RETOUR_PRET', cle: b.cle, date, user, commentaire: b.commentaire, pret_id: p.id,
+        type: 'RETOUR_PRET', cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), pret_id: p.id,
         lignes: p.source === 'ODOO' ? [{ scope: 'ODOO', delta: q }] : [],
       }, pend);
       await db.run("UPDATE prets SET restitue=restitue+?, statut=CASE WHEN restitue+?=quantite THEN 'RESTITUÉ' ELSE statut END WHERE id=?", q, q, p.id);
@@ -207,14 +207,14 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     const delta = Number(b.delta);
     if (!Number.isInteger(delta) || delta === 0) throw new AppError('QUANTITE', 'L\'écart doit être un entier non nul.');
     if (!b.motif?.trim()) throw new AppError('MOTIF', 'Un motif est obligatoire pour une régularisation.');
-    const date = dateOk(b.date);
+    const date = dateOk(b.date), motif = txt(b.motif, 500, 'Le motif');
     if (b.cible === 'ODOO') {
       need(user, 'regul_odoo');
-      return run((pend) => applyOp({ type: 'REGUL_ODOO', cle: b.cle, date, user, commentaire: b.motif, allowNegative: false, lignes: [{ scope: 'ODOO', delta }] }, pend));
+      return run((pend) => applyOp({ type: 'REGUL_ODOO', cle: b.cle, date, user, commentaire: motif, allowNegative: false, lignes: [{ scope: 'ODOO', delta }] }, pend));
     }
     need(user, 'regul_terrain');
     const p = await prest(b.prestataire_id);
-    return run((pend) => applyOp({ type: 'REGUL_TERRAIN', cle: b.cle, date, user, commentaire: b.motif, allowNegative: user.role === 'admin', lignes: [{ scope: 'TERRAIN', prestataire_id: p.id, delta }] }, pend));
+    return run((pend) => applyOp({ type: 'REGUL_TERRAIN', cle: b.cle, date, user, commentaire: motif, allowNegative: user.role === 'admin', lignes: [{ scope: 'TERRAIN', prestataire_id: p.id, delta }] }, pend));
   }
 
   // Mise a jour manuelle du stock Odoo (nouveau point de reference)
@@ -222,7 +222,8 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     need(user, 'odoo_ref');
     const v = Number(b.valeur);
     if (!Number.isInteger(v) || v < 0) throw new AppError('QUANTITE', 'Le stock Odoo doit être un entier positif ou nul.');
-    const date = dateOk(b.date_releve);
+    const date = dateOk(b.date_releve), motif = txt(b.motif, 500, 'Le motif');
+    if (b.heure_releve && !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.heure_releve)) throw new AppError('DATE', 'Heure du relevé invalide (HH:MM).');
     return run(async (pend) => {
       if (b.cle && await db.get('SELECT 1 FROM ops WHERE cle=?', b.cle)) return applyOp({ cle: b.cle }, pend);
       const cur = await odooState();
@@ -238,7 +239,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
           throw new AppError('RAPPROCHEMENT', `${ambigus.length} mouvement(s) Odoo ont été enregistrés après l'heure du relevé. Indiquez s'ils sont déjà inclus dans la nouvelle valeur (« inclus ») ou s'ils lui sont postérieurs (« posterieurs »).`, 409, { mouvements: ambigus });
       }
       const refId = await db.insert(`INSERT INTO refs_odoo(valeur,date_releve,ts,motif,user_id,ancienne_valeur,ecart) VALUES (?,?,?,?,?,?,?)`,
-        v, date, now(), b.motif ?? null, user.id, cur?.disponible ?? null, cur ? v - cur.disponible : null);
+        v, date, now(), motif, user.id, cur?.disponible ?? null, cur ? v - cur.disponible : null);
       if (ambigus.length) {
         // Les lignes ne sont pas modifiees ; la decision est tracee. « posterieurs » => elles s'appliquent aussi a la nouvelle reference.
         for (const a of ambigus) await db.run('INSERT INTO rapprochements(ref_id,ligne_id,decision,ts,user_id) VALUES (?,?,?,?,?)', refId, a.id, b.rapprochement, now(), user.id);
@@ -254,7 +255,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
         }
       }
       const fin = await odooState();
-      const res = await applyOp({ type: 'MAJ_ODOO', cle: b.cle, date, user, commentaire: b.motif ?? 'Mise à jour du stock Odoo', lignes: [] }, pend);
+      const res = await applyOp({ type: 'MAJ_ODOO', cle: b.cle, date, user, commentaire: motif ?? 'Mise à jour du stock Odoo', lignes: [] }, pend);
       await audit(user, 'MAJ_ODOO', { ancienne: cur?.disponible ?? null, nouvelle: v, calcule_apres: fin.disponible });
       return { ...res, ref_id: refId, ancienne_valeur: cur?.disponible ?? null, ecart: cur ? v - cur.disponible : null, disponible: fin.disponible };
     });
@@ -263,6 +264,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
   // Correction par contrepassation (rien n'est supprime)
   async function annuler(user, opId, motif) {
     if (!motif?.trim()) throw new AppError('MOTIF', 'Un motif est obligatoire pour une correction.');
+    txt(motif, 500, 'Le motif');
     return run(async (pend) => {
       const id = idValide(opId);
       const op = id ? await db.get('SELECT * FROM ops WHERE id=? FOR UPDATE', id) : undefined;
@@ -400,10 +402,12 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
   // ---------- Administration ----------
   async function creerUtilisateur(user, b) {
     need(user, 'super');
-    if (!b.email || !b.nom || !PERMS[b.role]) throw new AppError('USER', 'Nom, e-mail et rôle valides requis.');
-    if (!b.mot_de_passe || b.mot_de_passe.length < 8) throw new AppError('USER', 'Mot de passe : 8 caractères minimum.');
+    if (!b.email || !b.nom || !Object.hasOwn(PERMS, b.role)) throw new AppError('USER', 'Nom, e-mail et rôle valides requis.');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email))) throw new AppError('USER', 'Adresse e-mail invalide.');
+    txt(b.nom, 100, 'Le nom'); txt(b.email, 200, 'L\'e-mail');
+    const regle = verifierRegle(b.mot_de_passe); if (regle) throw new AppError('USER', regle);
     let id;
-    try { id = await db.insert('INSERT INTO users(nom,email,role,pass_hash) VALUES (?,?,?,?)', b.nom, b.email.toLowerCase(), b.role, hashPassword(b.mot_de_passe)); }
+    try { id = await db.insert('INSERT INTO users(nom,email,role,pass_hash) VALUES (?,?,?,?)', b.nom, b.email.toLowerCase(), b.role, await hacher(b.mot_de_passe)); }
     catch (e) { if (estDoublon(e)) throw new AppError('USER', 'Cet e-mail existe déjà.'); throw e; }
     await audit(user, 'USER_CREE', { id, email: b.email.toLowerCase(), role: b.role });
     return { id };
@@ -413,20 +417,24 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     const idU = idValide(id);
     const u = idU ? await db.get('SELECT * FROM users WHERE id=?', idU) : undefined;
     if (!u) throw new AppError('USER', 'Utilisateur introuvable.', 404);
-    if (b.role && !PERMS[b.role]) throw new AppError('USER', 'Rôle invalide.');
+    if (b.role && !Object.hasOwn(PERMS, b.role)) throw new AppError('USER', 'Rôle invalide.');
+    if (b.nom !== undefined) txt(b.nom, 100, 'Le nom');
     const role = b.role ?? u.role, actif = b.actif === undefined ? u.actif : b.actif ? 1 : 0;
     if (u.id === user.id && (role !== 'super_admin' || !actif)) throw new AppError('USER', 'Vous ne pouvez pas retirer vos propres droits de super administrateur ni désactiver votre compte.');
-    if (b.mot_de_passe && b.mot_de_passe.length < 8) throw new AppError('USER', 'Mot de passe : 8 caractères minimum.');
+    const regle = b.mot_de_passe ? verifierRegle(b.mot_de_passe) : null; if (regle) throw new AppError('USER', regle);
+    const nouveauHash = b.mot_de_passe ? await hacher(b.mot_de_passe) : null;
     await db.tx(async () => {
       await db.run('SELECT pg_advisory_xact_lock(?)', VERROU_STOCK + 1); // évite de retirer en même temps les deux derniers super admins
       if (u.role === 'super_admin' && (role !== 'super_admin' || !actif) && (await db.get("SELECT COUNT(*) n FROM users WHERE role='super_admin' AND actif=1")).n <= 1)
         throw new AppError('USER', 'Il doit rester au moins un super administrateur actif.');
       if (b.alertes !== undefined) await db.run('UPDATE users SET alertes=? WHERE id=?', b.alertes ? 1 : 0, u.id);
       await db.run('UPDATE users SET role=?, actif=?, nom=? WHERE id=?', role, actif, b.nom ?? u.nom, u.id);
-      if (b.mot_de_passe) await db.run('UPDATE users SET pass_hash=? WHERE id=?', hashPassword(b.mot_de_passe), u.id);
-      if (!actif) await db.run('DELETE FROM sessions WHERE user_id=?', u.id);
+      if (nouveauHash) await db.run('UPDATE users SET pass_hash=? WHERE id=?', nouveauHash, u.id);
+      // mot de passe changé ou compte désactivé : toutes les sessions ouvertes (donc un cookie volé) deviennent inutilisables
+      if (nouveauHash || !actif) await db.run('DELETE FROM sessions WHERE user_id=?', u.id);
       await audit(user, 'USER_MAJ', { id: u.id, email: u.email, role_avant: u.role, role, actif_avant: !!u.actif, actif: !!actif, mot_de_passe_reinitialise: !!b.mot_de_passe });
     });
+    if (nouveauHash || !actif) onSessionsFermees(u.id);
     notify({ type: 'change' });
     return { ok: true };
   }
@@ -434,6 +442,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     need(user, 'super');
     if (!nom?.trim()) throw new AppError('PRESTATAIRE', 'Nom requis.');
     const n = nom.trim().toUpperCase();
+    txt(n, 60, 'Le nom du prestataire');
     let id;
     try { id = await db.insert('INSERT INTO prestataires(nom) VALUES (?)', n); }
     catch (e) { if (estDoublon(e)) throw new AppError('PRESTATAIRE', 'Ce prestataire existe déjà.'); throw e; }
@@ -448,7 +457,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     if (b.actif === false && (await stockPrest(idP)) !== 0) throw new AppError('PRESTATAIRE', 'Désactivation impossible : le stock n\'est pas à zéro.');
     await audit(user, 'PRESTATAIRE_MAJ', { id: idP, ...b });
     try {
-      if (b.nom !== undefined) await db.run('UPDATE prestataires SET nom=? WHERE id=?', String(b.nom).trim().toUpperCase(), idP);
+      if (b.nom !== undefined) { const n = String(b.nom).trim().toUpperCase(); if (!n) throw new AppError('PRESTATAIRE', 'Nom requis.'); txt(n, 60, 'Le nom du prestataire'); await db.run('UPDATE prestataires SET nom=? WHERE id=?', n, idP); }
     } catch (e) { if (estDoublon(e)) throw new AppError('PRESTATAIRE', 'Ce prestataire existe déjà.'); throw e; }
     if (b.actif !== undefined) await db.run('UPDATE prestataires SET actif=? WHERE id=?', b.actif ? 1 : 0, idP);
     notify({ type: 'change' });
@@ -468,6 +477,36 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     });
     notify({ type: 'change' });
     return { ok: true };
+  }
+
+  // L'utilisateur change SON mot de passe : ancien mot de passe exigé, autres appareils déconnectés
+  async function changerMotDePasse(user, b) {
+    if (!user) throw new AppError('INTERDIT', 'Connexion requise.', 401);
+    const e = essaisMdp.get(user.id) ?? { n: 0, until: 0 };
+    if (e.until > Date.now()) throw new AppError('TROP_ESSAIS', 'Trop de tentatives. Réessayez dans quelques minutes.', 429);
+    const u = await db.get('SELECT * FROM users WHERE id=? AND actif=1', user.id);
+    if (!u || !(await verifierMdp(String(b.actuel ?? ''), u.pass_hash))) {
+      e.n++; if (e.n >= 5) { e.n = 0; e.until = Date.now() + 300000; } essaisMdp.set(user.id, e);
+      await audit(user, 'MOT_DE_PASSE_ECHEC', {});
+      throw new AppError('MDP', 'Le mot de passe actuel est incorrect.', 403);
+    }
+    essaisMdp.delete(user.id);
+    const regle = verifierRegle(b.nouveau); if (regle) throw new AppError('MDP', regle);
+    if (String(b.nouveau) === String(b.actuel)) throw new AppError('MDP', 'Le nouveau mot de passe doit être différent de l\'ancien.');
+    const h = await hacher(String(b.nouveau));
+    await db.tx(async () => {
+      await db.run('UPDATE users SET pass_hash=? WHERE id=?', h, u.id);
+      await db.run('DELETE FROM sessions WHERE user_id=? AND token<>?', u.id, user.token ?? '');
+      await audit(user, 'MOT_DE_PASSE_CHANGE', {});
+    });
+    onSessionsFermees(u.id, user.token);
+    return { ok: true };
+  }
+  // Nettoyage : sessions expirées, journal de connexions de plus de 13 mois (données personnelles : adresses IP)
+  async function maintenance() {
+    const sessions = (await db.run('DELETE FROM sessions WHERE expires < ?', Date.now())).changes;
+    const connexions = (await db.run("DELETE FROM connexions WHERE ts < now() - interval '13 months'")).changes;
+    return { sessions, connexions };
   }
 
   // ---------- Audit (super administrateur) ----------
@@ -499,6 +538,7 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     const n = (await db.run('DELETE FROM sessions WHERE user_id=?', u.id)).changes;
     await logConnexion('SESSION_REVOQUEE', { email: u.email, user_id: u.id, detail: `par ${user.email}` });
     await audit(user, 'SESSIONS_REVOQUEES', { cible: u.email, sessions: n });
+    onSessionsFermees(u.id);
     return { revoquees: n };
   }
   async function listUtilisateurs(user) {
@@ -514,6 +554,6 @@ export function createService(db, { notify = () => 0, onAlert = null } = {}) {
     logConnexion, listConnexions, listAudit, listSessions, revoquerSessions, listUtilisateurs,
     tx: db.tx, can, param, seuils, etatDe, audit, stockPrest, odooState, stocks, dashboard, history, listPrets, listAlertes, listRefs, verifier,
     ravitaillement, implantation, transfert, pret, retourPret, regularisation, majOdoo, annuler, stockInitial, alertesInitiales,
-    creerUtilisateur, majUtilisateur, ajouterPrestataire, majPrestataire, majParams,
+    creerUtilisateur, majUtilisateur, ajouterPrestataire, majPrestataire, majParams, changerMotDePasse, maintenance,
   };
 }

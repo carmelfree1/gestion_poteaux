@@ -327,7 +327,7 @@ const VUES = {
       lierCorps = (z) => {
         z.querySelector('#m-nc').onclick = () => ouvrir('compte-nouveau');
         z.querySelectorAll('[data-u]').forEach((i) => (i.onchange = async () => { try { await C.api('/utilisateurs/' + i.dataset.u, { method: 'PATCH', body: { [i.dataset.k]: i.type === 'checkbox' ? i.checked : i.value } }); C.toast('Compte mis à jour.'); } catch (er) { C.toast(er.message); afficher(true); } }));
-        z.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = async () => { const pw = await demander('Nouveau mot de passe', { type: 'password', aide: '8 caractères minimum.' }); if (!pw) return; try { await C.api('/utilisateurs/' + b.dataset.pw, { method: 'PATCH', body: { mot_de_passe: pw } }); C.toast('Mot de passe modifié.'); } catch (er) { C.toast(er.message); } }));
+        z.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = async () => { const pw = await demander('Nouveau mot de passe', { type: 'password', aide: '10 caractères minimum.' }); if (!pw) return; try { await C.api('/utilisateurs/' + b.dataset.pw, { method: 'PATCH', body: { mot_de_passe: pw } }); C.toast('Mot de passe modifié.'); } catch (er) { C.toast(er.message); } }));
         z.querySelectorAll('[data-rv]').forEach((b) => (b.onclick = async () => { try { const r = await C.api(`/utilisateurs/${b.dataset.rv}/revoquer`, { method: 'POST', body: {} }); C.toast(`${r.revoquees} session(s) fermée(s).`); afficher(true); } catch (er) { C.toast(er.message); } }));
       };
     } else if (o === 'prestataires') {
@@ -359,8 +359,8 @@ const VUES = {
 
   async 'compte-nouveau'() {
     return { ...formulaire({ titre: 'Nouveau compte', bouton: 'Créer le compte', endpoint: () => '/utilisateurs', succes: 'Compte créé.',
-      champs: [{ nom: 'nom', type: 'texte', label: 'Nom', requis: true }, { nom: 'email', type: 'email', label: 'E-mail', requis: true }, { nom: 'role', type: 'segment', label: 'Rôle', options: [{ v: 'admin', l: 'Administrateur' }, { v: 'super_admin', l: 'Super admin' }] }, { nom: 'mot_de_passe', type: 'motdepasse', label: 'Mot de passe (8 caractères min.)', requis: true }],
-      valider: (v) => (!v.nom?.trim() || !v.email?.trim() ? 'Nom et e-mail obligatoires.' : (v.mot_de_passe || '').length < 8 ? 'Mot de passe : 8 caractères minimum.' : ''),
+      champs: [{ nom: 'nom', type: 'texte', label: 'Nom', requis: true }, { nom: 'email', type: 'email', label: 'E-mail', requis: true }, { nom: 'role', type: 'segment', label: 'Rôle', options: [{ v: 'admin', l: 'Administrateur' }, { v: 'super_admin', l: 'Super admin' }] }, { nom: 'mot_de_passe', type: 'motdepasse', label: 'Mot de passe (10 caractères min.)', requis: true }],
+      valider: (v) => (!v.nom?.trim() || !v.email?.trim() ? 'Nom et e-mail obligatoires.' : (v.mot_de_passe || '').length < 10 ? 'Mot de passe : 10 caractères minimum.' : ''),
       corps: (v) => v, resume: (v) => [`<b>${esc(v.nom)}</b>`, esc(v.email), `Rôle : ${esc(v.role)}`] }) };
   },
 
@@ -370,10 +370,26 @@ const VUES = {
       html: `<section class="m-hero"><span class="m-hero-l">${ico('user')}Connecté</span><b class="m-hero-t">${esc(C.me.nom)}</b><p class="m-note">${esc(C.me.email)} · ${esc(C.me.role)}</p></section>
         <label class="m-lig carte"><span>${ico('volume')}Son des alertes</span><input type="checkbox" role="switch" id="m-son" ${C.getSon() ? 'checked' : ''}></label>
         ${C.push.installee() ? '' : `<p class="m-aide carte">${ico('smartphone')}<span>Installez l'application : menu du navigateur, puis « Ajouter à l'écran d'accueil ». Elle s'ouvrira en plein écran, comme une vraie application.</span></p>`}
+        <button class="m-bouton grand" id="m-mdp">${ico('key')}Changer mon mot de passe</button>
         <button class="m-bouton grand" id="m-pc">${ico('laptop')}Passer à la version ordinateur</button>
         <button class="m-bouton grand del" id="m-out">${ico('log-out')}Déconnexion</button>`,
       lier(z) {
         $('#m-son', z).onchange = (e) => C.setSon(e.target.checked);
+        $('#m-mdp', z).onclick = () => feuille(`<h2>Changer mon mot de passe</h2>
+          <div class="m-champ"><label for="mp-a">Mot de passe actuel</label><input id="mp-a" type="password" autocomplete="current-password"></div>
+          <div class="m-champ"><label for="mp-n">Nouveau mot de passe (10 caractères minimum)</label><input id="mp-n" type="password" autocomplete="new-password"></div>
+          <div class="m-champ"><label for="mp-c">Confirmer le nouveau mot de passe</label><input id="mp-c" type="password" autocomplete="new-password"></div>
+          <p class="m-err" id="mp-e" role="alert"></p>
+          <div class="m-duo"><button class="m-bouton" id="mp-non">Annuler</button><button class="m-bouton pri" id="mp-ok">Changer</button></div>`, (p, fermer) => {
+          p.querySelector('#mp-non').onclick = fermer;
+          p.querySelector('#mp-ok').onclick = async () => {
+            const a = p.querySelector('#mp-a').value, n = p.querySelector('#mp-n').value, c = p.querySelector('#mp-c').value, err = p.querySelector('#mp-e');
+            err.textContent = '';
+            if (n !== c) { err.textContent = 'Les deux nouveaux mots de passe ne sont pas identiques.'; return; }
+            try { await C.api('/me/mot-de-passe', { method: 'POST', body: { actuel: a, nouveau: n } }); fermer(); vibrer(60); C.toast('Mot de passe changé. Vos autres appareils sont déconnectés.'); }
+            catch (er) { err.textContent = er.message; vibrer([30, 40, 30]); }
+          };
+        });
         $('#m-pc', z).onclick = () => { try { localStorage.setItem('vue', 'pc'); } catch {} location.href = '/?m=0'; };
         $('#m-out', z).onclick = () => C.deconnecter();
       },

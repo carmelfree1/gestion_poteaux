@@ -67,23 +67,23 @@ test('API : authentification, permissions serveur, données importées, temps r�
     // Super administrateur : audit des connexions
     assert.equal((await admin('/audit/connexions')).status, 403);
     assert.equal((await admin('/prestataires', 'POST', { nom: 'X' })).status, 403);
-    assert.equal((await admin('/utilisateurs', 'POST', { nom: 'a', email: 'a@b.c', role: 'agent', mot_de_passe: '12345678' })).status, 403);
+    assert.equal((await admin('/utilisateurs', 'POST', { nom: 'a', email: 'a@b.c', role: 'agent', mot_de_passe: '1234567890' })).status, 403);
     const sup = call((await login('super@local.test', 'motdepasse-super')).cookie);
     assert.equal((await login('admin@local.test', 'mauvais')).status, 401);
     const conn = (await sup('/audit/connexions')).data.map((c) => c.evenement + ':' + c.email);
     assert.ok(conn.includes('CONNEXION:admin@local.test'));
     assert.ok(conn.includes('ECHEC:admin@local.test')); // mauvais mot de passe du début du test
-    assert.equal((await sup('/utilisateurs', 'POST', { nom: 'Nouveau', email: 'nv@x.test', role: 'admin', mot_de_passe: '12345678' })).status, 200);
-    assert.equal((await sup('/utilisateurs', 'POST', { nom: 'Z', email: 'z@x.test', role: 'agent', mot_de_passe: '12345678' })).status, 400);
+    assert.equal((await sup('/utilisateurs', 'POST', { nom: 'Nouveau', email: 'nv@x.test', role: 'admin', mot_de_passe: '1234567890' })).status, 200);
+    assert.equal((await sup('/utilisateurs', 'POST', { nom: 'Z', email: 'z@x.test', role: 'agent', mot_de_passe: '1234567890' })).status, 400);
     assert.equal((await sup('/prestataires', 'POST', { nom: 'Nouveau prest' })).status, 200);
     assert.ok((await sup('/audit/actions')).data.some((a) => a.action === 'USER_CREE'));
     // un compte désactivé ne peut plus se connecter et ses sessions sont coupées
     const agentId = (await sup('/utilisateurs')).data.find((u) => u.email === 'nv@x.test').id;
-    const nv = call((await login('nv@x.test', '12345678')).cookie);
+    const nv = call((await login('nv@x.test', '1234567890')).cookie);
     assert.equal((await nv('/stocks')).status, 200);
     assert.equal((await sup('/utilisateurs/' + agentId, 'PATCH', { actif: false })).status, 200);
     assert.equal((await nv('/stocks')).status, 401);
-    assert.equal((await login('nv@x.test', '12345678')).status, 401);
+    assert.equal((await login('nv@x.test', '1234567890')).status, 401);
 
     // Cohérence du journal
     assert.deepEqual((await admin('/verif')).data, { incoherences: [], negatifs: [] });
@@ -106,5 +106,29 @@ test('API : un client SSE connecté reçoit le changement et l\'alerte', async (
     assert.match(flux, /event: change/);
     assert.match(flux, /event: alerte/);
     assert.match(flux, /PRESTA B : 20 poteaux restants/);
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+test('API : un prêt se crée vraiment par POST, se restitue (partiel puis total) et s\'annule ; les lectures refusent les écritures', async () => {
+  const { server, login, call } = await demarre();
+  try {
+    const A = call((await login('admin@local.test', 'motdepasse-admin')).cookie);
+    const crea = await A('/prets', 'POST', { beneficiaire: 'Superviseur Test', activite: 'FTTH', quantite: 40, source: 'ODOO', cle: 'pret-api-1' });
+    assert.equal(crea.status, 200);
+    assert.ok(crea.data.pret_id, 'la réponse doit contenir pret_id (avant : la liste des prêts, sans création)');
+    const liste = (await A('/prets')).data;
+    assert.equal(liste.length, 1); assert.equal(liste[0].reste, 40);
+    assert.equal((await A('/dashboard')).data.odoo.disponible, 80);              // 120 - 40
+    assert.equal((await A('/prets', 'POST', { beneficiaire: 'Superviseur Test', quantite: 40, source: 'ODOO', cle: 'pret-api-1' })).data.doublon, true); // pas de double prêt
+    assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 15, cle: 'ret-1' })).status, 200);
+    assert.equal((await A('/prets')).data[0].reste, 25);
+    assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 30 })).status, 409);   // plus que le solde
+    assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 25, cle: 'ret-2' })).status, 200);
+    const fin = (await A('/prets')).data[0];
+    assert.equal(fin.statut, 'RESTITUÉ'); assert.equal((await A('/dashboard')).data.odoo.disponible, 120);
+    // une écriture (POST/PUT/DELETE) sur une route de lecture ne doit jamais renvoyer des données
+    for (const [m, p] of [['POST', '/dashboard'], ['POST', '/stocks'], ['PUT', '/alertes'], ['POST', '/historique'], ['DELETE', '/prets']]) {
+      const r = await A(p, m, {}); assert.ok(r.status === 404 || r.status === 405, `${m} ${p} -> ${r.status}`);
+    }
   } finally { server.closeAllConnections(); server.close(); }
 });
