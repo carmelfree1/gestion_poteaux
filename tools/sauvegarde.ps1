@@ -15,9 +15,23 @@ $url = Lire-Env 'BACKUP_DATABASE_URL'; if (-not $url) { $url = Lire-Env 'DATABAS
 if (-not $url) { throw "Ni BACKUP_DATABASE_URL ni DATABASE_URL dans .env" }
 if ($url -match '^(memory:|pglite:)') { throw "La base est PGlite (embarquée) : copiez simplement le dossier data\pgdata, pg_dump ne s'applique pas." }
 
-$pgdump = (Get-Command pg_dump -ErrorAction SilentlyContinue).Source
-if (-not $pgdump) { $pgdump = Get-ChildItem 'C:\Program Files\PostgreSQL\*\bin\pg_dump.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName }
-if (-not $pgdump) { throw "pg_dump introuvable : installez les outils clients PostgreSQL." }
+# pg_dump doit être AU MOINS aussi récent que le serveur (un pg_dump 16 refuse de sauvegarder un serveur 18) :
+# on prend la version la plus récente installée (variable PGDUMP pour en imposer une).
+$candidats = @()
+if ($env:PGDUMP -and (Test-Path $env:PGDUMP)) { $candidats += [pscustomobject]@{ Chemin = $env:PGDUMP; Version = 999 } }
+$racine = Join-Path $env:ProgramFiles 'PostgreSQL'
+if (Test-Path $racine) {
+  $candidats += Get-ChildItem $racine -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+    $exe = Join-Path $_.FullName 'bin\pg_dump.exe'
+    $num = 0; if ((Test-Path $exe) -and [int]::TryParse($_.Name, [ref]$num)) { [pscustomobject]@{ Chemin = $exe; Version = $num } }
+  }
+}
+$cmd = (Get-Command pg_dump -ErrorAction SilentlyContinue).Source
+if ($cmd) { $v = (& $cmd --version) -replace '[^0-9.]', ' '; $candidats += [pscustomobject]@{ Chemin = $cmd; Version = [int](($v.Trim() -split '[ .]')[0]) } }
+$choisi = $candidats | Sort-Object Version -Descending | Select-Object -First 1
+if (-not $choisi) { throw "pg_dump introuvable : installez les outils clients PostgreSQL." }
+$pgdump = $choisi.Chemin
+"Outil utilisé : {0} (version {1})" -f $pgdump, (& $pgdump --version)
 
 New-Item -ItemType Directory -Force $Dossier | Out-Null
 $fichier = Join-Path $Dossier ("poteaux-{0:yyyy-MM-dd_HHmm}.dump" -f (Get-Date))
