@@ -75,12 +75,12 @@ L'adresse a changé : chaque téléphone doit s'abonner de nouveau.
 
 ## 6. Sauvegardes (indispensables : Neon gratuit ne garde que 6 heures)
 Au moins **chaque semaine**, et avant chaque mise à jour importante :
-1. Ajoutez à votre `.env` l'adresse Neon : `BACKUP_DATABASE_URL=<adresse Neon>` (ou gardez-la ailleurs si vous préférez).
+1. Le plus simple : le script lit l'adresse Neon dans `.env.production` (option `-FichierEnv`). Sinon, ajoutez `BACKUP_DATABASE_URL=<adresse Neon>` à votre `.env`.
 2. Lancez :
    ```powershell
-   powershell -ExecutionPolicy Bypass -File tools\sauvegarde.ps1
+   powershell -ExecutionPolicy Bypass -File tools\sauvegarde.ps1 -FichierEnv .env.production
    ```
-   Le script crée `sauvegardes\poteaux-AAAA-MM-JJ_HHMM.dump` et garde les 14 dernières. Il utilise `pg_dump` (installé avec votre PostgreSQL). Copiez ces fichiers **hors de votre PC** (clé USB, autre disque, cloud privé).
+   Avec `sslmode=verify-full`, le script fournit lui-même à `pg_dump` les certificats racines publics (générés par Node, supprimés ensuite). Il crée `sauvegardes\poteaux-AAAA-MM-JJ_HHMM.dump` et garde les 14 dernières. Il utilise `pg_dump` (installé avec votre PostgreSQL). Copiez ces fichiers **hors de votre PC** (clé USB, autre disque, cloud privé).
 3. **Testez une restauration** au moins une fois, dans une base à part (voir `README.md`, section « Sauvegarde et restauration »).
 - Neon propose en plus une restauration sur 6 heures et un instantané manuel (console Neon) : utile contre une fausse manipulation récente, pas comme sauvegarde.
 
