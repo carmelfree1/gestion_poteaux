@@ -1,6 +1,6 @@
 ﻿# Enregistre l'adresse de la base Neon dans .env.production SANS passer par un éditeur (saisie masquée, rien n'est affiché).
 #   powershell -ExecutionPolicy Bypass -File tools\definir_url_neon.ps1
-# - vérifie l'adresse, impose ?sslmode=verify-full, retire channel_binding (ignoré par le pilote), signale une adresse « pooler ».
+# - vérifie l'adresse, impose ?sslmode=verify-full, retire channel_binding (ignoré par le pilote), convertit une adresse « pooler » en connexion directe.
 # - ne modifie que la ligne DATABASE_URL= du fichier.
 param([string]$Fichier = "$PSScriptRoot\..\.env.production", [string]$Url = '')
 $ErrorActionPreference = 'Stop'
@@ -22,6 +22,8 @@ if ($u.AbsolutePath.Length -lt 2) { throw "Il manque le nom de la base à la fin
 $autres = @()
 if ($u.Query.Length -gt 1) { $autres = $u.Query.TrimStart('?').Split('&') | Where-Object { $_ -and $_ -notmatch '^(sslmode|channel_binding)=' } }
 $base = $Url.Split('?')[0]
+$etaitPooler = $u.Host -match '-pooler'
+if ($etaitPooler) { $base = $base -replace '-pooler', '' }   # connexion DIRECTE : plus simple et plus rapide pour cette application
 $final = $base + '?' + ((@('sslmode=verify-full') + $autres) -join '&')
 
 $lignes = Get-Content $Fichier -Encoding UTF8
@@ -37,5 +39,5 @@ $utilisateur = $u.UserInfo.Split(':')[0]
 "  utilisateur : $utilisateur"
 "  mot de passe: présent ($($u.UserInfo.Split(':',2)[1].Length) caractères, non affiché)"
 "  options     : $((@('sslmode=verify-full') + $autres) -join ', ')"
-if ($u.Host -match '-pooler') { "ATTENTION : cette adresse passe par le « pooler » de Neon. Pour cette application, préférez la connexion DIRECTE (Connect > désactiver « Pooled connection »)." }
+if ($etaitPooler) { "NOTE : l'adresse collée passait par le « pooler » de Neon ; elle a été convertie en connexion DIRECTE (même base, même mot de passe)." }
 if ($u.Host -notmatch 'neon\.tech$') { "ATTENTION : l'hôte ne se termine pas par neon.tech : vérifiez que c'est bien l'adresse Neon." }
