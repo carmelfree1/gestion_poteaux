@@ -9,3 +9,4 @@ data/pgdata/
 data/pgdata-*/
 sauvegardes/
 *.dump
+.env.production
