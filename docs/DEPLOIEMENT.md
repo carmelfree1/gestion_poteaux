@@ -33,6 +33,7 @@ Ne prenez pas la formule gratuite de Render pour l'application : elle s'endort a
    `postgresql://utilisateur:motdepasse@ep-xxxx.eu-central-1.aws.neon.tech/poteaux?sslmode=require`.
    **Remplacez à la fin `sslmode=require` par `sslmode=verify-full`** (même chiffrement, avec vérification complète du certificat ; sinon le pilote affiche un avertissement de sécurité au démarrage).
    Cette adresse contient un mot de passe : traitez-la comme un secret.
+   **Sans éditeur** (si votre éditeur refuse d'enregistrer, ou pour éviter toute erreur de collage) : `powershell -ExecutionPolicy Bypass -File tools\definir_url_neon.ps1` demande l'adresse (saisie invisible), impose `verify-full`, retire `channel_binding` et l'enregistre dans `.env.production`.
 
 ## 2. Copier vos données dans Neon (avant de déployer)
 Sur votre PC, dans le dossier du projet.
