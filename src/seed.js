@@ -26,8 +26,8 @@ export async function creerComptes(db, motsDePasse = {}) {
 }
 
 // Importe le JSON produit par tools/xlsx_to_json.py. Rien n'est invente : une ligne invalide est rejetee et signalee.
-export async function importer(db, data) {
-  const admin = await db.get("SELECT * FROM users WHERE actif=1 ORDER BY (role='admin') DESC, id LIMIT 1");
+export async function importer(db, data, acteur = null) {
+  const admin = acteur ?? await db.get("SELECT * FROM users WHERE actif=1 ORDER BY (role='admin') DESC, id LIMIT 1");
   if (!admin) throw new Error('Aucun administrateur : créez les comptes avant l\'import.');
   const svc = createService(db);
   const rapport = { prestataires: 0, stocks_initiaux: 0, odoo: null, importees: [], doublons: [], rejetees: [], a_verifier: [] };
@@ -43,6 +43,10 @@ export async function importer(db, data) {
       rapport.rejetees.push({ element: `stock initial ${p.nom}`, raison: 'valeur manquante ou invalide (non inventée)' }); continue;
     }
     const cle = `import:init:${p.nom}`;
+    // Stock d'ouverture : seulement pour un prestataire encore sans mouvement (sinon il serait compté deux fois) ; un ré-import du même fichier reste un doublon.
+    if (!(await db.get('SELECT 1 FROM ops WHERE cle=?', cle)) && await db.get('SELECT 1 FROM lignes WHERE prestataire_id=? LIMIT 1', await id(p.nom))) {
+      rapport.rejetees.push({ element: `stock initial ${p.nom}`, raison: 'ce prestataire a déjà des mouvements : stock initial ignoré pour ne pas être compté deux fois' }); continue;
+    }
     const r = await svc.stockInitial(admin, await id(p.nom), p.stock_initial, cle);
     if (r.doublon) rapport.doublons.push(cle); else rapport.stocks_initiaux++;
   }

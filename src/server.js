@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { env } from './env.js';
 import { openDb } from './db.js';
 import { createService, AppError, can } from './service.js';
+import { analyserClasseur, apercu, importerClasseur } from './import_excel.js';
+import { LIMITES as LIMITES_XLSX } from './xlsx.js';
 import { verifier, hacher, doitEtreRehache, HASH_FACTICE } from './motdepasse.js';
 import { createPush } from './push.js';
 import { creerComptes } from './seed.js';
@@ -88,6 +90,13 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     });
     req.on('error', () => ko(new AppError('JSON', 'Requête interrompue.')));
   });
+  // Corps binaire (classeur Excel) : taille plafonnée pendant la réception.
+  const readRaw = (req, max) => new Promise((ok, ko) => {
+    const morceaux = []; let taille = 0;
+    req.on('data', (c) => { taille += c.length; if (taille > max) { ko(new AppError('TAILLE', `Fichier trop volumineux (maximum ${max / 1024 / 1024} Mo).`, 413)); req.destroy(); return; } morceaux.push(c); });
+    req.on('end', () => ok(Buffer.concat(morceaux)));
+    req.on('error', () => ko(new AppError('IMPORT', 'Envoi interrompu.')));
+  });
   const send = (res, code, body, headers = {}) => {
     const isStr = typeof body === 'string';
     res.writeHead(code, { 'Content-Type': isStr ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
@@ -126,7 +135,10 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     }
     const user = await userFromReq(req);
     if (!user) throw new AppError('NON_CONNECTE', 'Connexion requise.', 401);
-    if (m !== 'GET' && !(req.headers['content-type'] || '').startsWith('application/json') && path !== '/api/logout')
+    const ct = req.headers['content-type'] || '';
+    // Import Excel : type de contenu propre au format .xlsx (un site tiers ne peut pas l'envoyer sans autorisation CORS, qui n'existe pas ici).
+    const importXlsx = path === '/api/import/excel' && ct.startsWith('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    if (m !== 'GET' && !ct.startsWith('application/json') && path !== '/api/logout' && !importXlsx)
       throw new AppError('CSRF', 'Type de contenu invalide.', 415);
 
     if (path === '/api/logout' && m === 'POST') {
@@ -152,6 +164,14 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       return send(res, 200, { ok: true });
     }
     need(user, 'lire');
+    if (importXlsx && m === 'POST') {
+      need(user, 'super');
+      const tampon = await readRaw(req, LIMITES_XLSX.archive);
+      let data;
+      try { data = analyserClasseur(tampon); } catch (e) { throw new AppError('IMPORT', e.message, 400); }
+      if (q.mode === 'importer') { const rapport = await importerClasseur(db, user, data); notify({ type: 'change' }); return send(res, 200, rapport); }
+      return send(res, 200, await apercu(db, data));
+    }
     // Routes de LECTURE : uniquement GET/HEAD. Sans cette garde, « POST /api/prets » était intercepté par la lecture et ne créait jamais de prêt.
     if (m === 'GET' || m === 'HEAD') {
       if (path === '/api/push/cle') return send(res, 200, { configure: push.configured, cle: push.publicKey });

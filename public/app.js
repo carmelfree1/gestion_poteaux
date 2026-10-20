@@ -336,7 +336,7 @@ const PAGES = {
 
   async super(el) {
     const tab = cache.superTab || 'comptes';
-    el.innerHTML = `<div class="filters" id="tabs">${[['comptes', 'users', 'Comptes'], ['prestataires', 'building', 'Prestataires'], ['sessions', 'monitor', 'Sessions actives'], ['connexions', 'lock', 'Audit des connexions'], ['actions', 'file', 'Journal des actions']]
+    el.innerHTML = `<div class="filters" id="tabs">${[['comptes', 'users', 'Comptes'], ['prestataires', 'building', 'Prestataires'], ['sessions', 'monitor', 'Sessions actives'], ['connexions', 'lock', 'Audit des connexions'], ['actions', 'file', 'Journal des actions'], ['import', 'database', 'Import Excel']]
       .map(([k, i, t]) => `<button data-t="${k}" class="${k === tab ? 'pri' : ''}">${ico(i)}${t}</button>`).join('')}</div><div id="sp"></div>`;
     el.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { cache.superTab = b.dataset.t; PAGES.super(el); }));
     const sp = $('#sp'), roles = ['super_admin', 'admin'];
@@ -370,12 +370,59 @@ const PAGES = {
         $('#cl').innerHTML = table(['Date', 'Événement', 'E-mail', 'Utilisateur', 'Adresse IP', 'Appareil', 'Détail'],
           c.map((x) => [fmtTs(x.ts), `<span class="tag ${x.evenement === 'CONNEXION' || x.evenement === 'DECONNEXION' ? 'CONFORME' : x.evenement === 'ECHEC' || x.evenement === 'BLOQUE' ? 'CRITIQUE' : 'VIGILANCE'}">${x.evenement}</span>`, esc(x.email), esc(x.user_nom || ''), esc(x.ip), `<small>${esc(x.appareil)}</small>`, esc(x.detail || '')]), 'Aucun événement.'); };
       $('#cf').oninput = load; await load();
+    } else if (tab === 'import') {
+      pageImportExcel(sp);
     } else {
       const a = await api('/audit/actions');
       sp.innerHTML = table(['Date', 'Utilisateur', 'Action', 'Détail'], a.map((x) => [fmtTs(x.ts), esc(x.user_nom || ''), esc(x.action), `<small>${esc(x.detail)}</small>`]), 'Aucune action.');
     }
   },
 };
+
+// --- Import Excel (super administrateur) : analyse sans rien écrire, puis import après confirmation ---
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+async function envoyerExcel(fichier, mode) {
+  const r = await fetch('/api/import/excel?mode=' + mode, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': XLSX_TYPE }, body: fichier });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401) { me = null; render(); throw new Error('Session expirée'); }
+  if (!r.ok) throw new Error(data.erreur || "Erreur pendant l'import");
+  return data;
+}
+const STATUT_IMPORT = { ok: ['À importer', 'CONFORME'], deja_importe: ['Déjà importé', 'VIGILANCE'], doublon_fichier: ['Doublon dans le fichier', 'VIGILANCE'], prestataire_inconnu: ['Prestataire inconnu', 'CRITIQUE'], invalide: ['Valeur invalide', 'CRITIQUE'], ignore_a_des_mouvements: ['Ignoré (a déjà des mouvements)', 'VIGILANCE'] };
+const tagImport = (s) => { const [t, c] = STATUT_IMPORT[s] || [s, 'VIGILANCE']; return `<span class="tag ${c}">${esc(t)}</span>`; };
+function pageImportExcel(sp) {
+  sp.innerHTML = `<p class="live">Importez un classeur Excel (.xlsx, 5 Mo maximum) : feuille <b>MOUVEMENTS</b> (Date, Prestataire, Type = Ravitaillement ou Implantation, Quantité, Commentaire) et/ou feuille <b>STOCKS PRESTATAIRES</b> (Partenaire, Stock initial, Stock Odoo total, Date du relevé). Le fichier est d'abord <b>analysé sans rien écrire</b> ; vous confirmez ensuite. Réimporter le même fichier ne crée aucun doublon.</p>
+    <form class="filters" id="xf"><input type="file" id="xfile" accept=".xlsx" required><button class="pri">${ico('search')}Analyser le fichier</button></form><div id="xr"></div>`;
+  const zone = $('#xr');
+  $('#xf').onsubmit = async (e) => {
+    e.preventDefault(); const f = $('#xfile').files[0]; if (!f) return;
+    zone.innerHTML = '<p class="live">Analyse en cours…</p>';
+    try {
+      const a = await envoyerExcel(f, 'apercu'), r = a.resume;
+      const aImporter = r.a_importer + a.prestataires.filter((p) => p.statut === 'ok').length + (a.odoo?.statut === 'ok' ? 1 : 0);
+      zone.innerHTML = `<h3 style="margin:14px 0 6px">Résultat de l'analyse</h3>
+        <p>${a.mouvements_total} mouvement(s) lu(s) : <b>${r.a_importer}</b> à importer, ${r.deja_importes} déjà importé(s), ${r.doublons_fichier} doublon(s) dans le fichier, ${r.prestataire_inconnu} prestataire(s) inconnu(s), <b>${r.anomalies}</b> ligne(s) en anomalie.
+        ${a.ignorees.length ? `<br><small>Feuilles ignorées : ${a.ignorees.map(esc).join(', ')}${a.prets_non_importes ? ` (dont ${a.prets_non_importes} ligne(s) de prêts, non importées)` : ''}.</small>` : ''}</p>
+        ${a.prestataires.length ? '<h4 style="margin:12px 0 4px">Prestataires et stocks initiaux</h4>' + table(['Prestataire', 'Stock initial', 'Dans l’application', 'État'], a.prestataires.map((p) => [esc(p.nom), p.stock_initial ?? '—', p.nouveau ? 'nouveau' : 'existant', tagImport(p.statut)])) : ''}
+        ${a.odoo ? `<h4 style="margin:12px 0 4px">Stock Odoo</h4><p>${a.odoo.valeur ?? '—'} poteaux au ${esc(a.odoo.date_releve || '—')} ${a.odoo.statut === 'incomplet' ? '<span class="tag CRITIQUE">valeur ou date manquante : ignoré</span>' : tagImport(a.odoo.statut)}</p>` : ''}
+        ${a.mouvements.length ? `<h4 style="margin:12px 0 4px">Mouvements${a.mouvements_total > a.mouvements.length ? ` (${a.mouvements.length} premiers sur ${a.mouvements_total})` : ''}</h4>` + table(['Ligne', 'Date', 'Prestataire', 'Type', 'Quantité', 'Commentaire', 'État'], a.mouvements.map((m) => [m.ligne, esc(m.date), esc(m.prestataire), esc(m.type), m.quantite, esc(m.commentaire || ''), tagImport(m.statut)])) : ''}
+        ${a.anomalies.length ? '<h4 style="margin:12px 0 4px">Anomalies (non importées)</h4>' + table(['Feuille', 'Ligne', 'Problème'], a.anomalies.map((x) => [esc(x.feuille || ''), x.ligne ?? '—', esc(x.raison)])) : ''}
+        <div class="filters" style="margin-top:12px"><button class="pri" id="ximp" ${aImporter ? '' : 'disabled'}>${ico('check')}Importer (${aImporter} élément(s))</button></div>
+        <p class="live">Les ravitaillements importés sont traités comme venant d'une source <b>externe</b> : le stock Odoo n'est pas déduit. Chaque élément importé reste dans l'historique et dans l'audit.</p>`;
+      const b = $('#ximp'); if (!b || b.disabled) return;
+      b.onclick = async () => {
+        if (!confirm(`Importer ${aImporter} élément(s) depuis « ${f.name} » ? Les opérations importées s'ajoutent à l'historique (annulables par contrepassation).`)) return;
+        b.disabled = true;
+        try {
+          const rp = await envoyerExcel(f, 'importer'), s = rp.resume;
+          zone.innerHTML = `<h3 style="margin:14px 0 6px">Import terminé</h3><p><b>${s.importees}</b> mouvement(s) importé(s), ${s.prestataires} prestataire(s) créé(s), ${s.stocks_initiaux} stock(s) initial(aux), Odoo : ${esc(s.odoo ?? 'inchangé')}, ${s.doublons} doublon(s) ignoré(s), <b>${s.rejetees}</b> rejeté(s).</p>
+            ${rp.rejetees.length ? table(['Élément', 'Raison'], rp.rejetees.map((x) => [esc(x.element || 'ligne ' + x.ligne), esc(x.raison)])) : ''}`;
+          toast('Import terminé.');
+        } catch (er) { b.disabled = false; toast(er.message, true); }
+      };
+    } catch (er) { zone.innerHTML = `<p class="err">${esc(er.message)}</p>`; }
+  };
+}
 
 function histTable(ops, withActions) {
   return table(['N°', 'Date', 'Type', 'Détail', 'Avant → Après', 'Utilisateur', 'Statut', 'Commentaire', ''],
