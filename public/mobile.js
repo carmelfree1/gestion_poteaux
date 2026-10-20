@@ -420,6 +420,7 @@ async function afficher(silencieux = false) {
   } catch (e) { if (g === generation && !silencieux) zone.innerHTML = vide(esc(e.message), 'alert'); }
   const sousVue = etat.pile.length > 0;
   $('#m-retour').hidden = !sousVue;
+  $('.m-logo').hidden = sousVue;
   racine.querySelectorAll('.m-tab').forEach((t) => { const on = t.dataset.t === etat.onglet; t.classList.toggle('on', on); t.setAttribute('aria-current', on ? 'page' : 'false'); });
   majBadge();
 }
@@ -434,7 +435,7 @@ export function monter(ctx) {
   const demande = ctx.page;
   etat = { onglet: ['stocks', 'alertes'].includes(demande) ? demande : 'accueil', pile: [], superOnglet: 'comptes' };
   const saisie = ['implantation', 'ravitaillement', 'transfert', 'pret', 'retour', 'odoo_ref'].some(droit);
-  racine.innerHTML = `<div class="m-app"><header class="m-top"><button id="m-retour" class="m-icone" aria-label="Retour" hidden>${ico('chevron-left')}</button><h1></h1><span class="m-live off" role="status"></span></header>
+  racine.innerHTML = `<div class="m-app"><header class="m-top"><img class="m-logo logo-theme" src="/logo-symbole.png" alt="Côte d'Ivoire Cables" width="30" height="30"><button id="m-retour" class="m-icone" aria-label="Retour" hidden>${ico('chevron-left')}</button><h1></h1><span class="m-live off" role="status"></span></header>
     <main class="m-main" id="m-vue"></main>
     <nav class="m-tabs" aria-label="Navigation principale">
       <button class="m-tab" data-t="accueil">${ico('home')}<span>Accueil</span></button>

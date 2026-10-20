@@ -61,6 +61,10 @@ Sur petit écran (≤ 820 px), l'application s'affiche en **version mobile** : b
 - `?m=0` force la version ordinateur, `?m=1` force la version mobile (mémorisé dans le navigateur).
 - Fichiers : `public/mobile.js` (écrans), `public/mobile.css` (styles).
 
+## Logo
+Le logo de Côte d'Ivoire Cables s'affiche dans le menu, l'écran de connexion et la barre mobile, et sert d'icône (onglet, écran d'accueil, notifications). Il passe en blanc sur fond sombre.
+Pour le changer : remplacez `assets/logo-source.jpg` (logo d'une seule couleur sur fond blanc), puis `powershell -ExecutionPolicy Bypass -File tools/make_logo.ps1` régénère tous les fichiers de `public/`.
+
 ## Notifications push (alertes de stock critique, application fermée)
 ```bash
 npm run vapid -- vous@exemple.com   # génère les clés VAPID dans .env (la clé privée n'est jamais affichée)

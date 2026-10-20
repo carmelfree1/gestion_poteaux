@@ -90,7 +90,7 @@ function render() {
   if (estMobile()) return monterMobile();
   document.body.classList.remove('mobile');
   const droits = new Set(me.droits);
-  $('#app').innerHTML = `<div class="shell"><nav><h1><img class="marque" src="/favicon.svg" alt="" width="28" height="28"> Stocks poteaux</h1>
+  $('#app').innerHTML = `<div class="shell"><nav><h1><img class="marque logo-theme" src="/logo-symbole.png" alt="Côte d'Ivoire Cables" width="36" height="36"><span>Stocks poteaux<small>Côte d'Ivoire Cables</small></span></h1>
     ${MENU.filter((m) => !m[2] || droits.has(m[2])).map(([k, t]) => `<a data-p="${k}" class="${k === page ? 'on' : ''}"${k === page ? ' aria-current="page"' : ''}>${avec(ICONE_MENU[k], t)}</a>`).join('')}
     <a class="vm" href="/?m=1">${ico('smartphone')}<span>Version mobile</span></a>
     <div class="u"><div class="qui">${ico('user')}<span>${esc(me.nom)}<br><small>${esc(me.role)}</small></span></div><label class="son">${ico('volume')}<input type="checkbox" id="son" ${sonOn ? 'checked' : ''}> Son des alertes</label>
@@ -101,7 +101,7 @@ function render() {
   setLive(); showPage();
 }
 function renderLogin() {
-  $('#app').innerHTML = `<form class="login form" id="lf"><img class="marque grand" src="/favicon.svg" alt="" width="56" height="56"><h2>Gestion des stocks de poteaux</h2>
+  $('#app').innerHTML = `<form class="login form" id="lf"><img class="login-logo logo-theme" src="/logo.png" alt="Côte d'Ivoire Cables" width="240" height="241"><h2>Gestion des stocks de poteaux</h2>
     <label>E-mail</label><input name="email" type="email" required autocomplete="username">
     <label>Mot de passe</label><input name="mot_de_passe" type="password" required autocomplete="current-password">
     <p class="err" id="le"></p><button class="pri" style="width:100%;margin-top:8px">Se connecter</button></form>`;
