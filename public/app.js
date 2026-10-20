@@ -1,3 +1,5 @@
+import { ico, avec, demarrerDecoration } from './icons.js';
+const ICONE_MENU = { dashboard: 'dashboard', stocks: 'package', odoo: 'refresh', implantations: 'pin', ravitaillements: 'truck', transferts: 'swap', prets: 'undo', alertes: 'bell', historique: 'history', admin: 'sliders', super: 'shield' };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -61,9 +63,9 @@ const MENU = [
 function render() {
   if (!me) return renderLogin();
   const droits = new Set(me.droits);
-  $('#app').innerHTML = `<div class="shell"><nav><h1>📦 Stocks poteaux</h1>
-    ${MENU.filter((m) => !m[2] || droits.has(m[2])).map(([k, t]) => `<a data-p="${k}" class="${k === page ? 'on' : ''}">${t}</a>`).join('')}
-    <div class="u">${esc(me.nom)}<br>${esc(me.role)}<br><label><input type="checkbox" id="son" ${sonOn ? 'checked' : ''}> Son des alertes</label><br><br>
+  $('#app').innerHTML = `<div class="shell"><nav><h1><img class="marque" src="/favicon.svg" alt="" width="28" height="28"> Stocks poteaux</h1>
+    ${MENU.filter((m) => !m[2] || droits.has(m[2])).map(([k, t]) => `<a data-p="${k}" class="${k === page ? 'on' : ''}"${k === page ? ' aria-current="page"' : ''}>${avec(ICONE_MENU[k], t)}</a>`).join('')}
+    <div class="u"><div class="qui">${ico('user')}<span>${esc(me.nom)}<br><small>${esc(me.role)}</small></span></div><label class="son">${ico('volume')}<input type="checkbox" id="son" ${sonOn ? 'checked' : ''}> Son des alertes</label>
     <button id="out">Déconnexion</button></div></nav><main><div class="top"><h2 id="titre"></h2><span class="live"></span></div><div id="page"></div></main></div>`;
   document.querySelectorAll('nav a').forEach((a) => (a.onclick = () => { page = a.dataset.p; render(); }));
   $('#out').onclick = async () => { await api('/logout', { method: 'POST' }); me = null; es?.close(); render(); };
@@ -71,7 +73,7 @@ function render() {
   setLive(); showPage();
 }
 function renderLogin() {
-  $('#app').innerHTML = `<form class="login form" id="lf"><h2>Gestion des stocks de poteaux</h2>
+  $('#app').innerHTML = `<form class="login form" id="lf"><img class="marque grand" src="/favicon.svg" alt="" width="56" height="56"><h2>Gestion des stocks de poteaux</h2>
     <label>E-mail</label><input name="email" type="email" required autocomplete="username">
     <label>Mot de passe</label><input name="mot_de_passe" type="password" required autocomplete="current-password">
     <p class="err" id="le"></p><button class="pri" style="width:100%;margin-top:8px">Se connecter</button></form>`;
@@ -169,20 +171,20 @@ const PAGES = {
     const heure = new Date(d.synchro).toLocaleTimeString('fr-FR');
     return `
     <section class="bilan" aria-label="Bilan des stocks">
-      <div class="terme ${o ? '' : 'absent'}"><span class="n">${o ? o.disponible : '—'}</span><span class="l">en stock Odoo</span>
+      <div class="terme ${o ? '' : 'absent'}"><span class="n">${o ? o.disponible : '—'}</span><span class="l">${ico('database')}en stock Odoo</span>
         <span class="s">${o ? `Référence ${o.reference} au ${esc(o.date_releve)}, +${o.entrees} −${o.sorties} depuis` : 'Aucune référence : saisissez le stock Odoo.'}</span></div>
       <span class="op" aria-hidden="true">+</span>
-      <div class="terme"><span class="n">${d.terrain.total}</span><span class="l">chez les prestataires</span>
+      <div class="terme"><span class="n">${d.terrain.total}</span><span class="l">${ico('building')}chez les prestataires</span>
         <span class="s">${d.terrain.critiques ? `${d.terrain.critiques} en stock critique` : 'Aucun stock critique'}</span></div>
       <span class="op" aria-hidden="true">=</span>
-      <div class="terme total ${d.total.valeur == null ? 'absent' : ''}"><span class="n">${d.total.valeur ?? '—'}</span><span class="l">stock total</span>
+      <div class="terme total ${d.total.valeur == null ? 'absent' : ''}"><span class="n">${d.total.valeur ?? '—'}</span><span class="l">${ico('layers')}stock total</span>
         <span class="s">${d.total.valeur == null ? 'Non additionné : voir ci-dessous' : 'Odoo et terrain sont distincts'}</span></div>
     </section>
     ${d.total.avertissement ? `<div class="warn">${esc(d.total.avertissement)}</div>` : ''}
     <section class="jauges"><h2>Stock par prestataire</h2>${jauges(d.stocks, d.seuils)}</section>
-    <dl class="faits">${[['implantés aujourd\'hui', ind.aujourdhui], ['cette semaine', ind.semaine], ['ce mois', ind.mois], ['posés au total', d.terrain.implantations],
-      ['ravitaillés au total', d.terrain.ravitaillements], ['transferts', d.terrain.transferts], ['prêts en cours', ind.prets_en_cours], ['à restituer', ind.reste_a_restituer]]
-      .map(([l, v]) => `<div><dd>${v}</dd><dt>${l}</dt></div>`).join('')}</dl>
+    <dl class="faits">${[['pin', 'implantés aujourd\'hui', ind.aujourdhui], ['calendar', 'cette semaine', ind.semaine], ['calendar', 'ce mois', ind.mois], ['check', 'posés au total', d.terrain.implantations],
+      ['truck', 'ravitaillés au total', d.terrain.ravitaillements], ['swap', 'transferts', d.terrain.transferts], ['undo', 'prêts en cours', ind.prets_en_cours], ['undo', 'à restituer', ind.reste_a_restituer]]
+      .map(([i, l, v]) => `<div><dd>${v}</dd><dt>${ico(i)}${l}</dt></div>`).join('')}</dl>
     <div class="grid2"><section><h2>Implantations des 30 derniers jours</h2>${evolution(d.evolution)}</section>
       <section><h2>Dernières opérations</h2>${table(['Date', 'Opération', 'Détail'], d.dernieres.slice(0, 6).map((o) => [esc(o.date_op), esc(TYPES[o.type] || o.type) + (o.statut === 'ANNULE' ? ' (annulée)' : ''), o.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join(', ') || '—']), 'Aucune opération.')}<p class="live">Synchronisé à ${heure}</p></section></div>`;
   },
@@ -294,8 +296,8 @@ const PAGES = {
 
   async super(el) {
     const tab = cache.superTab || 'comptes';
-    el.innerHTML = `<div class="filters" id="tabs">${[['comptes', 'Comptes'], ['prestataires', 'Prestataires'], ['sessions', 'Sessions actives'], ['connexions', 'Audit des connexions'], ['actions', 'Journal des actions']]
-      .map(([k, t]) => `<button data-t="${k}" class="${k === tab ? 'pri' : ''}">${t}</button>`).join('')}</div><div id="sp"></div>`;
+    el.innerHTML = `<div class="filters" id="tabs">${[['comptes', 'users', 'Comptes'], ['prestataires', 'building', 'Prestataires'], ['sessions', 'monitor', 'Sessions actives'], ['connexions', 'lock', 'Audit des connexions'], ['actions', 'file', 'Journal des actions']]
+      .map(([k, i, t]) => `<button data-t="${k}" class="${k === tab ? 'pri' : ''}">${ico(i)}${t}</button>`).join('')}</div><div id="sp"></div>`;
     el.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { cache.superTab = b.dataset.t; PAGES.super(el); }));
     const sp = $('#sp'), roles = ['super_admin', 'admin'];
     if (tab === 'comptes') {
@@ -303,7 +305,7 @@ const PAGES = {
       sp.innerHTML = table(['Nom', 'E-mail', 'Rôle', 'Actif', 'Reçoit les alertes', 'Appareils push', 'Dernière connexion', 'Sessions', 'Actions'],
         us.map((u) => [esc(u.nom), esc(u.email), `<select data-u="${u.id}" data-k="role">${roles.map((r) => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}</select>`,
           `<input type="checkbox" data-u="${u.id}" data-k="actif" ${u.actif ? 'checked' : ''}>`, `<input type="checkbox" data-u="${u.id}" data-k="alertes" ${u.alertes ? 'checked' : ''}>`, u.push_appareils, fmtTs(u.derniere_connexion), u.sessions_actives,
-          `<button data-pw="${u.id}">Nouveau mot de passe</button> <button data-rv="${u.id}">Déconnecter</button>`]))
+          `<button data-pw="${u.id}" title="Nouveau mot de passe" aria-label="Nouveau mot de passe">${ico('key')}</button> <button data-rv="${u.id}" title="Fermer les sessions" aria-label="Fermer les sessions">${ico('log-out')}</button>`]))
         + `<form class="form" id="uf" style="margin-top:12px"><h3>Nouveau compte</h3><label>Nom</label><input name="nom" required><label>E-mail</label><input name="email" type="email" required>
         <label>Rôle</label><select name="role">${roles.map((r) => `<option ${r === 'admin' ? 'selected' : ''}>${r}</option>`).join('')}</select><label>Mot de passe (8 caractères min.)</label><input name="mot_de_passe" type="password" minlength="8" required autocomplete="new-password">
         <p class="err" id="ue"></p><button class="pri">Créer le compte</button></form>`;
@@ -376,7 +378,7 @@ async function simpleForm(el, titre, endpoint, fields, droit, bouton) {
 }
 
 async function showPage(silent) {
-  const m = MENU.find((x) => x[0] === page); $('#titre').textContent = m ? m[1] : '';
+  const m = MENU.find((x) => x[0] === page); $('#titre').innerHTML = m ? avec(ICONE_MENU[m[0]], m[1]) : '';
   const box = $('#page'); if (!box) return;
   try {
     const out = await PAGES[page](box);
@@ -398,3 +400,4 @@ async function boot() {
 }
 window.addEventListener('online', () => me && connectEvents());
 boot();
+demarrerDecoration($('#app')); // icônes des boutons et des titres
