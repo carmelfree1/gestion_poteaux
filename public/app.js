@@ -10,15 +10,17 @@ const TYPES = { RAVITAILLEMENT: 'Ravitaillement', IMPLANTATION: 'Implantation', 
 let me = null, page = 'dashboard', live = false, cache = {}, mobile = null;
 let sonOn = true;
 
+// Les lectures déclenchées par le temps réel (autoJusqua) sont signalées « automatiques » : elles ne prolongent pas la session (seule l'activité de l'utilisateur le fait).
+let autoJusqua = 0, messageLogin = '';
 async function api(path, opt = {}) {
   const r = await fetch('/api' + path, {
     method: opt.method || 'GET', credentials: 'same-origin',
-    headers: opt.body ? { 'Content-Type': 'application/json' } : {},
+    headers: { ...(opt.body ? { 'Content-Type': 'application/json' } : {}), ...(Date.now() < autoJusqua ? { 'X-Auto': '1' } : {}) },
     body: opt.body ? JSON.stringify(opt.body) : undefined,
   });
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json() : await r.text();
-  if (r.status === 401 && path !== '/login') { me = null; render(); throw new Error('Session expirée'); }
+  if (r.status === 401 && path !== '/login') { if (me) { messageLogin = data.code === 'SESSION_INACTIVE' ? data.erreur : ''; es?.close(); me = null; render(); } throw new Error(data.erreur || 'Session expirée'); }
   if (!r.ok) { const e = new Error(data.erreur || 'Erreur'); e.data = data; throw e; }
   return data;
 }
@@ -43,7 +45,7 @@ function connectEvents() {
   es = new EventSource('/api/events');
   es.onopen = () => { live = true; setLive(); };
   es.onerror = () => { live = false; setLive(); };
-  es.addEventListener('change', () => (mobile ? mobile.rafraichir() : refreshPage()));
+  es.addEventListener('change', () => { autoJusqua = Date.now() + 8000; mobile ? mobile.rafraichir() : refreshPage(); });
   es.addEventListener('alerte', (e) => {
     const a = JSON.parse(e.data); toast('🚨 ' + a.message, true); beep();
     if ('Notification' in window && Notification.permission === 'granted') new Notification('Stock critique – ' + a.nom, { body: a.message, silent: !sonOn });
@@ -104,7 +106,8 @@ function renderLogin() {
   $('#app').innerHTML = `<form class="login form" id="lf"><img class="login-logo logo-theme" src="/logo.png" alt="Côte d'Ivoire Cables" width="240" height="241"><h2>Gestion des stocks de poteaux</h2>
     <label>E-mail</label><input name="email" type="email" required autocomplete="username">
     <label>Mot de passe</label><input name="mot_de_passe" type="password" required autocomplete="current-password">
-    <p class="err" id="le"></p><button class="pri" style="width:100%;margin-top:8px">Se connecter</button></form>`;
+    <p class="err" id="le" role="alert"></p><button class="pri" style="width:100%;margin-top:8px">Se connecter</button></form>`;
+  if (messageLogin) { $('#le').textContent = messageLogin; messageLogin = ''; }
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
     try { await api('/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); await boot(); }
@@ -411,7 +414,7 @@ const PAGES = {
       const ss = await api('/audit/sessions');
       sp.innerHTML = table(['Utilisateur', 'E-mail', 'Rôle', 'Sessions', 'Expire'], ss.map((x) => [esc(x.nom), esc(x.email), esc(x.role), x.sessions, fmtTs(x.expires)]), 'Aucune session active.');
     } else if (tab === 'connexions') {
-      sp.innerHTML = `<form class="filters" id="cf"><select name="evenement"><option value="">Tous événements</option><option>CONNEXION</option><option>ECHEC</option><option>DECONNEXION</option><option>SESSION_REVOQUEE</option><option>BLOQUE</option></select><input name="q" placeholder="E-mail ou adresse IP"></form><div id="cl"></div>`;
+      sp.innerHTML = `<form class="filters" id="cf"><select name="evenement"><option value="">Tous événements</option><option>CONNEXION</option><option>ECHEC</option><option>DECONNEXION</option><option>SESSION_REVOQUEE</option><option>BLOQUE</option><option>EXPIRATION</option></select><input name="q" placeholder="E-mail ou adresse IP"></form><div id="cl"></div>`;
       const load = async () => { const p = new URLSearchParams([...new FormData($('#cf'))].filter(([, v]) => v));
         const c = await api('/audit/connexions?' + p);
         $('#cl').innerHTML = table(['Date', 'Événement', 'E-mail', 'Utilisateur', 'Adresse IP', 'Appareil', 'Détail'],
@@ -578,9 +581,27 @@ async function boot() {
   const demande = new URLSearchParams(location.search).get('p');
   if (demande && MENU.some((m) => m[0] === demande)) page = demande;
   enregistrerSW();
-  try { me = await api('/me'); sonOn = !!me.son; connectEvents(); } catch { me = null; }
+  try { me = await api('/me'); sonOn = !!me.son; dernierGeste = Date.now(); connectEvents(); } catch { me = null; }
   render();
 }
 window.addEventListener('online', () => me && connectEvents());
+
+// ---------- Inactivité : déconnexion automatique (30 min par défaut, réglage du serveur) ----------
+// Le serveur reste maître (il ferme la session et renvoie 401). Ici : on signale l'activité réelle (clic, saisie, toucher), et on retire l'écran dès le délai atteint.
+let dernierGeste = Date.now(), dernierSignal = 0;
+// Signal d'activité au plus une fois par minute, et jamais plus lent que le quart du délai d'inactivité.
+function geste() {
+  dernierGeste = Date.now();
+  if (me && dernierGeste - dernierSignal > Math.min(60000, (me.inactivite_min || 30) * 15000)) { dernierSignal = dernierGeste; api('/activite', { method: 'POST', body: {} }).catch(() => {}); }
+}
+for (const evt of ['pointerdown', 'keydown', 'touchstart', 'wheel']) addEventListener(evt, geste, { passive: true, capture: true });
+async function verifierInactivite() {
+  if (!me || Date.now() - dernierGeste <= (me.inactivite_min || 30) * 60000) return;
+  const min = me.inactivite_min || 30;
+  try { await api('/logout', { method: 'POST' }); } catch {}
+  if (me) { messageLogin = `Session expirée après ${min} minute${min > 1 ? 's' : ''} d'inactivité. Reconnectez-vous.`; es?.close(); me = null; render(); }
+}
+setInterval(verifierInactivite, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) verifierInactivite(); }); // réveil d'un ordinateur ou d'un téléphone en veille
 boot();
 demarrerDecoration($('#app')); // icônes des boutons et des titres

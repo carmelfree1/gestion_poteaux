@@ -51,13 +51,15 @@ Hébergement : application sur Render (≈ 7 $/mois) + base PostgreSQL gratuite 
 
 **Modifier un enregistrement** (bouton *Modifier* de l'historique, ordinateur et téléphone) : réservé au **seul compte désigné** (`MODIFICATEUR_EMAIL`, sinon le compte `ADMIN_EMAIL` de l'environnement) ; même le super administrateur ne l'a pas s'il n'est pas ce compte. Valable pour les implantations, ravitaillements et transferts. Le journal étant immuable, une modification = **annulation par contrepassation de l'original + nouvel enregistrement corrigé**, dans une seule transaction : l'original reste visible (statut ANNULE), la correction y renvoie, un **motif est obligatoire** et l'audit conserve l'avant/après. Une modification qui ferait passer un stock sous zéro est refusée. Les prêts, restitutions, régularisations et mises à jour Odoo ne se modifient pas (ils s'annulent).
 
+**Déconnexion pour inactivité** : une session est fermée après **30 minutes sans activité** de l'utilisateur (réglable : `SESSION_IDLE_MINUTES`), en plus de la durée maximale `SESSION_HOURS`. Seule l'activité réelle compte (clic, saisie, toucher, envoi de formulaire) ; les rafraîchissements automatiques du temps réel, le flux temps réel lui-même et la route de santé ne prolongent pas la session. Le serveur est maître : il refuse la session (code `SESSION_INACTIVE`), supprime la session, ferme son flux temps réel (balayage chaque minute) et trace un événement `EXPIRATION` dans l'audit des connexions ; l'interface retire aussi l'écran dès le délai atteint et affiche « Session expirée après 30 minutes d'inactivité ».
+
 Outils : `tools/copier_base.mjs` (copie vérifiée d'une base PostgreSQL vers une autre), `tools/sauvegarde.ps1` (`pg_dump` horodaté avec rotation). Route de santé : `/api/sante`.
 
 ## Configuration (.env)
 ```bash
 cp .env.example .env     # puis éditez .env (jamais versionné)
 ```
-Variables : `DATABASE_URL`, `DATABASE_URL_TEST`, `PORT`, `HOST`, `SESSION_HOURS`, `TRUST_PROXY`, comptes initiaux, `IMPORT_FILE`, clés VAPID.
+Variables : `DATABASE_URL`, `DATABASE_URL_TEST`, `PORT`, `HOST`, `SESSION_HOURS`, `SESSION_IDLE_MINUTES`, `TRUST_PROXY`, comptes initiaux, `IMPORT_FILE`, clés VAPID.
 Un mot de passe de compte vide est généré au hasard et écrit dans `data/comptes_test.txt` (ignoré par git).
 
 ## Lancer

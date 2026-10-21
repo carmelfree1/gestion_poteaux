@@ -438,7 +438,7 @@ const VUES = {
       const ev = etat.filtreConnexions || '';
       const c = await C.api('/audit/connexions' + (ev ? `?evenement=${ev}` : ''));
       const classe = (e) => (e === 'CONNEXION' || e === 'DECONNEXION' ? 'CONFORME' : e === 'ECHEC' || e === 'BLOQUE' ? 'CRITIQUE' : 'VIGILANCE');
-      corps = `<select id="m-ev" aria-label="Événement" class="m-select"><option value="">Tous les événements</option>${['CONNEXION', 'ECHEC', 'DECONNEXION', 'SESSION_REVOQUEE', 'BLOQUE'].map((e) => `<option ${e === ev ? 'selected' : ''}>${e}</option>`).join('')}</select>
+      corps = `<select id="m-ev" aria-label="Événement" class="m-select"><option value="">Tous les événements</option>${['CONNEXION', 'ECHEC', 'DECONNEXION', 'SESSION_REVOQUEE', 'BLOQUE', 'EXPIRATION'].map((e) => `<option ${e === ev ? 'selected' : ''}>${e}</option>`).join('')}</select>
         <ul class="m-ops">${c.map((x) => `<li class="m-op"><span class="m-op-i etat-${classe(x.evenement)}">${ico(classe(x.evenement) === 'CRITIQUE' ? 'alert' : 'check')}</span><div><b>${esc(x.evenement)} · ${esc(x.email)}</b><span>IP ${esc(x.ip)}${x.detail ? ' · ' + esc(x.detail) : ''}</span><small>${esc(C.fmtTs(x.ts))}</small></div></li>`).join('')}</ul>${c.length ? '' : vide('Aucun événement.')}`;
       lierCorps = (z) => { z.querySelector('#m-ev').onchange = (e) => { etat.filtreConnexions = e.target.value; afficher(true); }; };
     } else {

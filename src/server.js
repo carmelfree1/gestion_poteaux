@@ -17,6 +17,7 @@ const PUBLIC = join(ROOT, 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
 const hashToken = (t) => createHash('sha256').update(String(t)).digest('hex');
 const SESSION_MS = Number(env('SESSION_HOURS', 12)) * 3600 * 1000;
+const INACTIVITE_MS = Number(env('SESSION_IDLE_MINUTES', 30)) * 60 * 1000; // déconnexion automatique après ce délai SANS activité de l'utilisateur
 
 export function pushDepuisEnv() {
   return {
@@ -30,7 +31,7 @@ export function pushDepuisEnv() {
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 // modificateur : e-mail du SEUL compte autorisé à modifier un enregistrement (par défaut MODIFICATEUR_EMAIL, sinon le compte ADMIN_EMAIL de l'environnement).
-export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env('TRUST_PROXY') === '1', modificateur = env('MODIFICATEUR_EMAIL') || env('ADMIN_EMAIL') || '' } = {}) {
+export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env('TRUST_PROXY') === '1', modificateur = env('MODIFICATEUR_EMAIL') || env('ADMIN_EMAIL') || '', inactiviteMs = INACTIVITE_MS, balayageMs = 60000 } = {}) {
   const push = createPush(db, pushOptions);
   const clients = new Set(); // flux SSE ouverts : { res, user }
   const notify = (evt) => {
@@ -75,12 +76,26 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     while (m.size > 10000) m.delete(m.keys().next().value);
   };
 
-  const userFromReq = async (req) => {
+  // Session : valide si non expirée (durée maximale SESSION_HOURS) ET active depuis moins de `inactiviteMs`.
+  // `compter` = la requête est une action de l'utilisateur : elle prolonge la session (les rafraîchissements automatiques, le temps réel et la route de santé ne comptent pas).
+  const expirerSession = async (jeton, s, req) => {
+    await db.run('DELETE FROM sessions WHERE token=?', jeton);
+    fermerFlux({ token: jeton });
+    await svc.logConnexion('EXPIRATION', { email: s.email, user_id: s.user_id, ip: req ? clientIp(req) : null, appareil: req?.headers['user-agent'], detail: `inactivité de plus de ${Math.round(inactiviteMs / 60000)} min` });
+  };
+  const userFromReq = async (req, compter = false) => {
     const m = /(?:^|;\s*)sid=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '');
     if (!m) return null;
-    const jeton = hashToken(m[1]);
-    const s = await db.get('SELECT s.token, u.id AS user_id, u.nom, u.email, u.role, u.son, u.alertes FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.actif=1', jeton, Date.now());
-    return s ? { id: s.user_id, nom: s.nom, email: s.email, role: s.role, son: s.son, alertes: s.alertes, token: jeton } : null;
+    const jeton = hashToken(m[1]), t = Date.now();
+    const s = await db.get('SELECT s.token, s.activite, u.id AS user_id, u.nom, u.email, u.role, u.son, u.alertes FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.actif=1', jeton, t);
+    if (!s) return null;
+    if (s.activite !== null && s.activite !== undefined && t - Number(s.activite) > inactiviteMs) {
+      await expirerSession(jeton, s, req);
+      throw new AppError('SESSION_INACTIVE', `Session expirée après ${Math.round(inactiviteMs / 60000)} minute${inactiviteMs > 90000 ? 's' : ''} d'inactivité. Reconnectez-vous.`, 401);
+    }
+    if (s.activite === null || s.activite === undefined || (compter && t - Number(s.activite) > 15000)) // au plus une écriture toutes les 15 s par session
+      await db.run('UPDATE sessions SET activite=? WHERE token=?', t, jeton);
+    return { id: s.user_id, nom: s.nom, email: s.email, role: s.role, son: s.son, alertes: s.alertes, token: jeton };
   };
   const readBody = (req) => new Promise((ok, ko) => {
     const morceaux = []; let taille = 0;
@@ -131,10 +146,11 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       await svc.logConnexion('CONNEXION', { email, user_id: u.id, ip, appareil });
       if (doitEtreRehache(u.pass_hash)) await db.run('UPDATE users SET pass_hash=? WHERE id=?', await hacher(mdp), u.id); // ancien format : durci à la connexion
       const token = randomBytes(32).toString('base64url');
-      await db.run('INSERT INTO sessions(token,user_id,expires) VALUES (?,?,?)', hashToken(token), u.id, Date.now() + SESSION_MS);
+      await db.run('INSERT INTO sessions(token,user_id,expires,activite) VALUES (?,?,?,?)', hashToken(token), u.id, Date.now() + SESSION_MS, Date.now());
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookieSession(req, token, SESSION_MS / 1000) });
     }
-    const user = await userFromReq(req);
+    const compter = path !== '/api/events' && path !== '/api/sante' && (m !== 'GET' || req.headers['x-auto'] !== '1');
+    const user = await userFromReq(req, compter);
     if (!user) throw new AppError('NON_CONNECTE', 'Connexion requise.', 401);
     const ct = req.headers['content-type'] || '';
     // Import Excel : type de contenu propre au format .xlsx (un site tiers ne peut pas l'envoyer sans autorisation CORS, qui n'existe pas ici).
@@ -158,7 +174,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       req.on('close', () => { clearInterval(ping); clients.delete(c); });
       return;
     }
-    if (path === '/api/me') return send(res, 200, { ...user, token: undefined, droits: ['odoo_ref', 'ravitaillement', 'implantation', 'transfert', 'pret', 'retour', 'regul_terrain', 'regul_odoo', 'admin', 'super'].filter((p) => can(user, p === 'admin' ? '*' : p)).concat(svc.peutModifier(user) ? ['modifier'] : []) });
+    if (path === '/api/me') return send(res, 200, { ...user, token: undefined, inactivite_min: Math.round(inactiviteMs / 60000), droits: ['odoo_ref', 'ravitaillement', 'implantation', 'transfert', 'pret', 'retour', 'regul_terrain', 'regul_odoo', 'admin', 'super'].filter((p) => can(user, p === 'admin' ? '*' : p)).concat(svc.peutModifier(user) ? ['modifier'] : []) });
     if (path === '/api/me/prefs' && m === 'PATCH') {
       const b = await readBody(req);
       await db.run('UPDATE users SET son=? WHERE id=?', b.son ? 1 : 0, user.id);
@@ -220,6 +236,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       else if (path === '/api/prestataires') r = await svc.ajouterPrestataire(user, b.nom);
       else if (path === '/api/parametres') r = await svc.majParams(user, b);
       else if (path === '/api/me/mot-de-passe') r = await svc.changerMotDePasse(user, b);
+      else if (path === '/api/activite') r = { ok: true }; // l'interface signale que l'utilisateur est actif (clic, saisie) : la session est prolongée
       else if (path === '/api/push/abonner') r = await push.abonner(user, b.subscription, req.headers['user-agent']);
       else if (path === '/api/push/desabonner') r = await push.desabonner(user, b.endpoint);
       else if (path === '/api/push/test') r = await push.tester(user);
@@ -264,6 +281,20 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       console.error(e); send(res, 500, { erreur: 'Erreur interne du serveur.', code: 'INTERNE' });
     }
   });
+  // Balayage : ferme les sessions inactives (et leur flux temps réel) même si l'utilisateur ne fait plus aucune requête.
+  const balayer = async () => {
+    try {
+      const t = Date.now();
+      const mortes = await db.all('SELECT s.token, s.user_id, s.expires, u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.expires < ? OR (s.activite IS NOT NULL AND s.activite < ?)', t, t - inactiviteMs);
+      for (const x of mortes) {
+        await db.run('DELETE FROM sessions WHERE token=?', x.token);
+        fermerFlux({ token: x.token });
+        if (Number(x.expires) >= t) await svc.logConnexion('EXPIRATION', { email: x.email, user_id: x.user_id, detail: `inactivité de plus de ${Math.round(inactiviteMs / 60000)} min` });
+      }
+    } catch (e) { console.error('Balayage des sessions :', e.message); }
+  };
+  const minuteur = setInterval(balayer, balayageMs); minuteur.unref();
+  server.on('close', () => clearInterval(minuteur));
   return { server, svc, clients, push };
 }
 
