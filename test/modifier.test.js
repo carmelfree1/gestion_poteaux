@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createApp } from '../src/server.js';
 import { creerComptes, importer } from '../src/seed.js';
-import { baseVide, fermerBase } from './helpers.js';
+import { baseVide, fermerBase, avecCle } from './helpers.js';
 
 after(fermerBase);
 
@@ -18,7 +18,7 @@ async function demarre(modificateur = 'admin@local.test') {
     const r = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, mot_de_passe: mdp }) });
     const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
     return async (path, method = 'GET', body) => {
-      const x = await fetch(base + '/api' + path, { method, headers: { 'Content-Type': 'application/json', cookie }, body: body ? JSON.stringify(body) : undefined });
+      const x = await fetch(base + '/api' + path, { method, headers: { 'Content-Type': 'application/json', cookie }, body: body ? JSON.stringify(avecCle(body)) : undefined });
       return { status: x.status, data: await x.json().catch(() => null) };
     };
   };
@@ -34,7 +34,7 @@ test('modifier : seul le compte désigné (ADMIN_EMAIL de la production) peut mo
     assert.ok((await adm('/me')).data.droits.includes('modifier'));
     assert.ok(!(await sup('/me')).data.droits.includes('modifier'), "même le super administrateur n'a pas ce droit s'il n'est pas le compte désigné");
     const a = await id('PRESTA A');
-    const op = (await adm('/implantations', 'POST', { prestataire_id: a, quantite: 5, cle: 'i-1' })).data.op_id;
+    const op = (await adm('/implantations', 'POST', { prestataire_id: a, quantite: 5, cle: 'implant-1' })).data.op_id;
     const corps = { prestataire_id: a, quantite: 6, date: '2026-01-20', motif: 'erreur de saisie' };
     assert.equal((await sup(`/operations/${op}`, 'PATCH', corps)).status, 403);
     assert.equal((await adm(`/operations/${op}`, 'PATCH', corps)).status, 200);
@@ -54,10 +54,10 @@ test('modifier une implantation : ancienne annulée, nouvelle liée, stocks corr
   try {
     const adm = await session('admin@local.test', 'motdepasse-admin');
     const a = await id('PRESTA A'), b = await id('PRESTA B');
-    const op = (await adm('/implantations', 'POST', { prestataire_id: a, quantite: 50, cle: 'i-1' })).data.op_id;
+    const op = (await adm('/implantations', 'POST', { prestataire_id: a, quantite: 50, cle: 'implant-1' })).data.op_id;
     assert.equal((await stocks())['PRESTA A'], 10);
     // 50 -> 55 avec seulement 10 en stock : valable (net -5), la contrepassation est appliquée d'abord
-    const r = await adm(`/operations/${op}`, 'PATCH', { prestataire_id: a, quantite: 55, date: '2026-01-21', commentaire: 'corrigé', motif: 'quantité erronée', cle: 'm-1' });
+    const r = await adm(`/operations/${op}`, 'PATCH', { prestataire_id: a, quantite: 55, date: '2026-01-21', commentaire: 'corrigé', motif: 'quantité erronée', cle: 'modif-cle-1' });
     assert.equal(r.status, 200); assert.equal(r.data.ancienne_op, op);
     assert.equal((await stocks())['PRESTA A'], 5);
     const ops = await db.all('SELECT * FROM ops WHERE id>=? ORDER BY id', op);
@@ -72,7 +72,7 @@ test('modifier une implantation : ancienne annulée, nouvelle liée, stocks corr
     assert.deepEqual(await stocks(), { 'PRESTA A': 60, 'PRESTA B': 245, 'PRESTA C': 8 });
     // Idempotence : même clé, rien de plus
     const nb = (await db.get('SELECT COUNT(*) n FROM ops')).n;
-    assert.equal((await adm(`/operations/${r.data.op_id}`, 'PATCH', { prestataire_id: b, quantite: 55, motif: 'x', cle: 'm-1' })).data.doublon, true);
+    assert.equal((await adm(`/operations/${r.data.op_id}`, 'PATCH', { prestataire_id: b, quantite: 55, motif: 'x', cle: 'modif-cle-1' })).data.doublon, true);
     assert.equal((await db.get('SELECT COUNT(*) n FROM ops')).n, nb);
     assert.deepEqual((await adm('/verif')).data, { incoherences: [], negatifs: [] });
   } finally { server.close(); }
@@ -83,8 +83,8 @@ test('modifier un ravitaillement : ordre valide, refus si un stock passerait sou
   try {
     const adm = await session('admin@local.test', 'motdepasse-admin');
     const a = await id('PRESTA A');
-    const rav = (await adm('/ravitaillements', 'POST', { prestataire_id: a, quantite: 100, source: 'EXTERNE', cle: 'r-1' })).data.op_id; // A = 160
-    await adm('/implantations', 'POST', { prestataire_id: a, quantite: 150, cle: 'i-2' });                                                  // A = 10
+    const rav = (await adm('/ravitaillements', 'POST', { prestataire_id: a, quantite: 100, source: 'EXTERNE', cle: 'ravit-cle-1' })).data.op_id; // A = 160
+    await adm('/implantations', 'POST', { prestataire_id: a, quantite: 150, cle: 'implant-2' });                                                  // A = 10
     // 100 -> 90 : annuler d'abord le ravitaillement serait impossible (10 - 100), l'ajouter d'abord est valable (net -10)
     assert.equal((await adm(`/operations/${rav}`, 'PATCH', { prestataire_id: a, quantite: 90, source: 'EXTERNE', motif: 'bon de livraison corrigé' })).status, 200);
     assert.equal((await stocks())['PRESTA A'], 0);
@@ -95,7 +95,7 @@ test('modifier un ravitaillement : ordre valide, refus si un stock passerait sou
     assert.equal(refus.status, 409); assert.equal((await db.get('SELECT COUNT(*) n FROM ops')).n, nb); assert.equal((await stocks())['PRESTA A'], 0);
     // Source EXTERNE -> ODOO : le stock Odoo est déduit
     const odooAvant = (await adm('/dashboard')).data.odoo.disponible;
-    const rav3 = (await adm('/ravitaillements', 'POST', { prestataire_id: await id('PRESTA C'), quantite: 10, source: 'EXTERNE', cle: 'r-3' })).data.op_id;
+    const rav3 = (await adm('/ravitaillements', 'POST', { prestataire_id: await id('PRESTA C'), quantite: 10, source: 'EXTERNE', cle: 'ravit-cle-3' })).data.op_id;
     assert.equal((await adm(`/operations/${rav3}`, 'PATCH', { prestataire_id: await id('PRESTA C'), quantite: 10, source: 'ODOO', motif: 'source Odoo' })).status, 200);
     assert.equal((await adm('/dashboard')).data.odoo.disponible, odooAvant - 10);
     assert.deepEqual((await adm('/verif')).data, { incoherences: [], negatifs: [] });
@@ -107,7 +107,7 @@ test('modifier un transfert, et cas refusés (motif, type non modifiable, opéra
   try {
     const adm = await session('admin@local.test', 'motdepasse-admin');
     const [a, b, c] = [await id('PRESTA A'), await id('PRESTA B'), await id('PRESTA C')];
-    const t = (await adm('/transferts', 'POST', { donneur_id: a, receveur_id: b, quantite: 20, cle: 't-1' })).data.op_id;
+    const t = (await adm('/transferts', 'POST', { donneur_id: a, receveur_id: b, quantite: 20, cle: 'transfert-1' })).data.op_id;
     assert.deepEqual(await stocks(), { 'PRESTA A': 40, 'PRESTA B': 320, 'PRESTA C': 8 });
     assert.equal((await adm(`/operations/${t}`, 'PATCH', { donneur_id: a, receveur_id: c, quantite: 25, motif: 'mauvais receveur' })).status, 200);
     assert.deepEqual(await stocks(), { 'PRESTA A': 35, 'PRESTA B': 300, 'PRESTA C': 33 });

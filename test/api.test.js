@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { creerComptes, importer } from '../src/seed.js';
 import { readFileSync } from 'node:fs';
-import { baseVide, fermerBase } from './helpers.js';
+import { baseVide, fermerBase, avecCle } from './helpers.js';
 
 after(fermerBase);
 
@@ -19,7 +19,7 @@ async function demarre() {
     return { status: r.status, cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
   };
   const call = (cookie) => async (path, method = 'GET', body) => {
-    const r = await fetch(base + '/api' + path, { method, headers: { 'Content-Type': 'application/json', cookie }, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(base + '/api' + path, { method, headers: { 'Content-Type': 'application/json', cookie }, body: body ? JSON.stringify(avecCle(body)) : undefined });
     return { status: r.status, data: await r.json().catch(() => null) };
   };
   return { db, server, base, login, call };
@@ -52,8 +52,8 @@ test('API : authentification, permissions serveur, données importées, temps r�
     const stocks = (await agent('/stocks')).data; const prestaC = stocks.find((s) => s.nom === 'PRESTA C');
     assert.equal(prestaC.stock, 8);
     assert.equal((await agent('/implantations', 'POST', { prestataire_id: prestaC.id, quantite: 9 })).status, 409);
-    assert.equal((await agent('/implantations', 'POST', { prestataire_id: prestaC.id, quantite: 2, cle: 'k1' })).status, 200);
-    assert.equal((await agent('/implantations', 'POST', { prestataire_id: prestaC.id, quantite: 2, cle: 'k1' })).data.doublon, true);
+    assert.equal((await agent('/implantations', 'POST', { prestataire_id: prestaC.id, quantite: 2, cle: 'cle-test-k1' })).status, 200);
+    assert.equal((await agent('/implantations', 'POST', { prestataire_id: prestaC.id, quantite: 2, cle: 'cle-test-k1' })).data.doublon, true);
     assert.equal((await agent('/stocks')).data.find((s) => s.nom === 'PRESTA C').stock, 6);
 
     // MAJ Odoo par le gestionnaire Odoo
@@ -123,10 +123,10 @@ test('API : un prêt se crée vraiment par POST, se restitue (partiel puis total
     assert.equal(liste.length, 1); assert.equal(liste[0].reste, 40);
     assert.equal((await A('/dashboard')).data.odoo.disponible, 80);              // 120 - 40
     assert.equal((await A('/prets', 'POST', { beneficiaire: 'Superviseur Test', activite: 'Prod FTTH', quantite: 40, source: 'ODOO', cle: 'pret-api-1' })).data.doublon, true); // pas de double prêt
-    assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 15, cle: 'ret-1' })).status, 200);
+    assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 15, cle: 'retour-test-1' })).status, 200);
     assert.equal((await A('/prets')).data[0].reste, 25);
     assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 30 })).status, 409);   // plus que le solde
-    assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 25, cle: 'ret-2' })).status, 200);
+    assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 25, cle: 'retour-test-2' })).status, 200);
     const fin = (await A('/prets')).data[0];
     assert.equal(fin.statut, 'RESTITUÉ'); assert.equal((await A('/dashboard')).data.odoo.disponible, 120);
     // une écriture (POST/PUT/DELETE) sur une route de lecture ne doit jamais renvoyer des données

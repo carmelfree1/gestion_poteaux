@@ -17,6 +17,10 @@ const PUBLIC = join(ROOT, 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
 const hashToken = (t) => createHash('sha256').update(String(t)).digest('hex');
 const SESSION_MS = Number(env('SESSION_HOURS', 12)) * 3600 * 1000;
+// Écritures de stock : la clé d'idempotence est OBLIGATOIRE (un double envoi - double clic, coupure réseau puis nouvel essai - ne doit jamais créer deux opérations).
+// 8 à 100 caractères : une clé trop courte pourrait être réutilisée par erreur et faire ignorer une vraie opération.
+const CLE_REQUISE = [/^\/api\/(ravitaillements|implantations|transferts|prets|regularisations|odoo)$/, /^\/api\/prets\/\d+\/retour$/, /^\/api\/operations\/\d+$/];
+const CLE_VALIDE = /^[A-Za-z0-9_.:-]{8,100}$/;
 const INACTIVITE_MS = Number(env('SESSION_IDLE_MINUTES', 30)) * 60 * 1000; // déconnexion automatique après ce délai SANS activité de l'utilisateur
 
 export function pushDepuisEnv() {
@@ -225,6 +229,8 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     }
     if (m === 'POST' || m === 'PATCH' || m === 'PUT') {
       const b = await readBody(req);
+      if (CLE_REQUISE.some((re) => re.test(path)) && !CLE_VALIDE.test(typeof b.cle === 'string' ? b.cle : ''))
+        throw new AppError('CLE_OBLIGATOIRE', "Clé d'idempotence obligatoire (8 à 100 caractères : lettres, chiffres, _ . : -), par exemple un UUID généré à l'ouverture du formulaire.", 400);
       let r;
       if (path === '/api/ravitaillements') r = await svc.ravitaillement(user, b);
       else if (path === '/api/implantations') r = await svc.implantation(user, b);
