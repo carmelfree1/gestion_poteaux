@@ -326,7 +326,8 @@ const PAGES = {
         } else {
           const body = { date: b.date, quantite: Number(b.quantite), beneficiaire: b.beneficiaire, activite: b.activite, source: b.source, commentaire: b.commentaire, cle: clePret };
           if (!confirm(`Prêter ${body.quantite} poteau(x) à ${body.beneficiaire} (${body.activite}) ?`)) return;
-          await api('/prets', { method: 'POST', body }); toast('Prêt enregistré.'); clePret = uuid();
+          if (!(await enregistrerControlantDoublon('/prets', body))) return;
+          toast('Prêt enregistré.'); clePret = uuid();
         }
         showPage();
       } catch (er) { $('#e').textContent = er.message; }
@@ -538,6 +539,21 @@ async function modifierOperation(o) {
   };
 }
 
+// Doublon probable : le serveur refuse (409 DOUBLON_PROBABLE) une opération identique à une opération récente ; on affiche laquelle, et l'utilisateur décide.
+const horodatage = (ts) => new Date(ts).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+function texteDoublon(d) {
+  const l = (d.similaires || []).map((s) => `• n°${s.id}${s.ref ? ` (${s.ref})` : ''} enregistrée le ${horodatage(s.ts)} par ${s.user_nom || 'un utilisateur'}`).join('\n');
+  return `Une opération identique a déjà été enregistrée :\n${l}\n\nIl peut s'agir d'un doublon. L'enregistrer quand même ?`;
+}
+async function enregistrerControlantDoublon(endpoint, corps) {
+  try { return await api(endpoint, { method: 'POST', body: corps }); }
+  catch (er) {
+    if (er.data?.code !== 'DOUBLON_PROBABLE') throw er;
+    if (!confirm(texteDoublon(er.data))) return null; // l'utilisateur renonce : rien n'est enregistré
+    return api(endpoint, { method: 'POST', body: { ...corps, doublon_confirme: true } });
+  }
+}
+
 // Formulaire generique
 async function simpleForm(el, titre, endpoint, fields, droit, bouton) {
   if (!me.droits.includes(droit)) { el.innerHTML = '<p>Accès en lecture seule.</p>'; return; }
@@ -557,7 +573,7 @@ async function simpleForm(el, titre, endpoint, fields, droit, bouton) {
     const b = Object.fromEntries(new FormData(e.target)); b.quantite = Number(b.quantite); b.cle = cle;
     if (!confirm(`${titre} : ${b.quantite} poteau(x). Confirmer ?`)) return;
     const btn = e.target.querySelector('button'); btn.disabled = true;
-    try { const r = await api(endpoint, { method: 'POST', body: b }); toast(r.doublon ? 'Déjà enregistré (doublon ignoré).' : 'Opération enregistrée.'); cle = uuid(); e.target.reset(); e.target.date.value = today(); }
+    try { const r = await enregistrerControlantDoublon(endpoint, b); if (!r) { btn.disabled = false; return; } toast(r.doublon ? 'Déjà enregistré (doublon ignoré).' : 'Opération enregistrée.'); cle = uuid(); e.target.reset(); e.target.date.value = today(); }
     catch (er) { $('#e').textContent = er.message; }
     btn.disabled = false;
   };

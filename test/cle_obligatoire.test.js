@@ -53,7 +53,7 @@ test("clé d'idempotence obligatoire : toute écriture de stock sans clé valide
     }
     assert.equal(await nbOps(), avant, 'rien n\'a été écrit');
     // Avec une clé valide (un UUID par exemple), l'écriture passe
-    assert.equal((await appel('/implantations', 'POST', { prestataire_id: a, quantite: 1, cle: crypto.randomUUID() })).status, 200);
+    assert.equal((await appel('/implantations', 'POST', { prestataire_id: a, quantite: 7, cle: crypto.randomUUID() })).status, 200);
     assert.equal(await nbOps(), avant + 1);
   } finally { server.close(); }
 });

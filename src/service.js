@@ -30,7 +30,7 @@ const VERROU_STOCK = 7001;
 const idValide = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : null; };
 const estDoublon = (e) => e?.code === '23505' || /unique|duplicate key/i.test(e?.message ?? '');
 
-export function createService(db, { notify = () => 0, onAlert = null, onSessionsFermees = () => {}, modificateur = '' } = {}) {
+export function createService(db, { notify = () => 0, onAlert = null, onSessionsFermees = () => {}, modificateur = '', fenetreDoublonMs = 12 * 3600 * 1000 } = {}) {
   const compteModificateur = String(modificateur ?? '').trim().toLowerCase(); // e-mail du seul compte autorisé à modifier un enregistrement
   const essaisMdp = new Map(); // essais de changement de mot de passe par utilisateur (session volée : pas de devinette du mot de passe actuel)
   const enAttente = new Set(); // envois push en cours (utile aux tests)
@@ -90,11 +90,37 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
 
   // ---------- Moteur : applique une operation de facon atomique ----------
   // A appeler dans run(). lignes: [{scope, prestataire_id, delta}]
-  async function applyOp({ type, cle, date, commentaire, doc, user, lignes, allowNegative = false, pret_id = null, op_origine = null }, pending) {
+  // --- Avertissement de doublon probable ---
+  // Deux personnes peuvent saisir le même événement réel : la clé d'idempotence ne protège que d'un renvoi de la MÊME saisie.
+  // Avant d'enregistrer, on cherche une opération identique (même type, même date, mêmes prestataires et mêmes quantités) créée dans la fenêtre récente.
+  // Si elle existe, la requête est refusée (409 DOUBLON_PROBABLE) sauf si l'utilisateur confirme (doublon_confirme: true) : jamais de blocage définitif.
+  const signature = (ls) => ls.filter((l) => l.scope === 'TERRAIN').map((l) => `${l.prestataire_id}:${l.delta}`).sort().join('|');
+  const refuserDoublon = (similaires) => {
+    throw new AppError('DOUBLON_PROBABLE', 'Une opération identique a déjà été enregistrée récemment. Il peut s\'agir d\'un doublon.', 409, { similaires });
+  };
+  async function controleDoublon(b, type, date, lignes) {
+    if (b.doublon_confirme === true) return;
+    if (b.cle && await db.get('SELECT 1 FROM ops WHERE cle=?', b.cle)) return; // renvoi de la même saisie : traité par l'idempotence
+    const depuis = new Date(Date.now() - fenetreDoublonMs).toISOString(), cible = signature(lignes);
+    const candidates = await db.all("SELECT o.id, o.ts, u.nom AS user_nom FROM ops o LEFT JOIN users u ON u.id=o.user_id WHERE o.type=? AND o.date_op=? AND o.statut='VALIDE' AND o.ts>? ORDER BY o.id DESC LIMIT 20", type, date, depuis);
+    const similaires = [];
+    for (const o of candidates) if (signature(await db.all('SELECT scope, prestataire_id, delta FROM lignes WHERE op_id=?', o.id)) === cible) similaires.push({ id: o.id, ts: o.ts, user_nom: o.user_nom });
+    if (similaires.length) refuserDoublon(similaires);
+  }
+  async function controleDoublonPret(b, date, benef, activite, q) {
+    if (b.doublon_confirme === true) return;
+    if (b.cle && await db.get('SELECT 1 FROM ops WHERE cle=?', b.cle)) return;
+    const depuis = new Date(Date.now() - fenetreDoublonMs).toISOString();
+    const similaires = await db.all("SELECT p.id, p.ref, p.ts, u.nom AS user_nom FROM prets p LEFT JOIN users u ON u.id=p.user_id WHERE LOWER(p.beneficiaire)=LOWER(?) AND p.activite=? AND p.quantite=? AND p.date_pret=? AND p.statut<>'ANNULÉ' AND p.ts>? ORDER BY p.id DESC LIMIT 20", benef, activite, q, date, depuis);
+    if (similaires.length) refuserDoublon(similaires.map((p) => ({ id: p.id, ref: p.ref, ts: p.ts, user_nom: p.user_nom })));
+  }
+
+  async function applyOp({ type, cle, date, commentaire, doc, user, lignes, allowNegative = false, pret_id = null, op_origine = null, controle = null }, pending) {
     if (cle) {
       const dup = await db.get('SELECT id FROM ops WHERE cle=?', cle);
       if (dup) return { op_id: dup.id, doublon: true };
     }
+    if (controle) await controleDoublon(controle, type, date, lignes);
     const ref = await currentRef();
     const opId = await db.insert(`INSERT INTO ops(cle,type,ts,date_op,user_id,commentaire,reference_doc,pret_id,op_origine,ref_odoo_id)
        VALUES (?,?,?,?,?,?,?,?,?,?)`, cle ?? null, type, now(), date, user?.id ?? null, commentaire ?? null, doc ?? null, pret_id, op_origine, ref?.id ?? null);
@@ -150,7 +176,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     const q = qty(b.quantite), p = await prest(b.prestataire_id), date = dateOk(b.date);
     const source = b.source === 'ODOO' ? 'ODOO' : 'EXTERNE';
     return run((pend) => applyOp({
-      type: 'RAVITAILLEMENT', cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), doc: txt(b.reference, 100, 'La référence'),
+      type: 'RAVITAILLEMENT', controle: b, cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), doc: txt(b.reference, 100, 'La référence'),
       lignes: [...(source === 'ODOO' ? [{ scope: 'ODOO', delta: -q }] : []), { scope: 'TERRAIN', prestataire_id: p.id, delta: q }],
     }, pend));
   }
@@ -158,7 +184,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     need(user, 'implantation');
     const q = qty(b.quantite, 'Le nombre de poteaux implantés'), p = await prest(b.prestataire_id), date = dateOk(b.date);
     return run((pend) => applyOp({
-      type: 'IMPLANTATION', cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'),
+      type: 'IMPLANTATION', controle: b, cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'),
       lignes: [{ scope: 'TERRAIN', prestataire_id: p.id, delta: -q }],
     }, pend));
   }
@@ -167,7 +193,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     const q = qty(b.quantite), d = await prest(b.donneur_id), r = await prest(b.receveur_id), date = dateOk(b.date);
     if (d.id === r.id) throw new AppError('TRANSFERT', 'Le donneur et le receveur doivent être différents.');
     return run((pend) => applyOp({
-      type: 'TRANSFERT', cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), doc: txt(b.reference, 100, 'La référence'),
+      type: 'TRANSFERT', controle: b, cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), doc: txt(b.reference, 100, 'La référence'),
       lignes: [{ scope: 'TERRAIN', prestataire_id: d.id, delta: -q }, { scope: 'TERRAIN', prestataire_id: r.id, delta: q }],
     }, pend));
   }
@@ -180,6 +206,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     if (!ACTIVITES.includes(activite)) throw new AppError('PRET', 'Choisissez l\'activité dans la liste.');
     return run(async (pend) => {
       if (b.cle && await db.get('SELECT 1 FROM ops WHERE cle=?', b.cle)) return applyOp({ cle: b.cle }, pend);
+      await controleDoublonPret(b, date, benef, activite, q);
       const n = (await db.get('SELECT COUNT(*)+1 n FROM prets')).n;
       const pid = await db.insert(`INSERT INTO prets(ref,ts,date_pret,beneficiaire,activite,quantite,source,user_id,commentaire)
         VALUES (?,?,?,?,?,?,?,?,?)`, `PRET-${String(n).padStart(4, '0')}`, now(), date, benef, activite, q, source, user.id, comm);

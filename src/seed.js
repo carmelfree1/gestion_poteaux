@@ -67,7 +67,7 @@ export async function importer(db, data, acteur = null, service = null) {
     vus.add(signature);
     try {
       const cle = `import:mvt:${signature}`;
-      const b = { cle, date: m.date, prestataire_id: pid, quantite: m.quantite, commentaire: [m.commentaire, 'Import Excel'].filter(Boolean).join(' – ') };
+      const b = { cle, doublon_confirme: true, date: m.date, prestataire_id: pid, quantite: m.quantite, commentaire: [m.commentaire, 'Import Excel'].filter(Boolean).join(' – ') };
       const r = m.type === 'RAVITAILLEMENT' ? await svc.ravitaillement(admin, { ...b, source: 'EXTERNE' }) : await svc.implantation(admin, b);
       (r.doublon ? rapport.doublons : rapport.importees).push(`ligne ${m.ligne}`);
     } catch (e) { rapport.rejetees.push({ ligne: m.ligne, raison: e.message }); }

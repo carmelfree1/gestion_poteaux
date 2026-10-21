@@ -22,7 +22,10 @@ export async function baseVide() {
 }
 export async function fermerBase() { if (partage) { await partage.close(); partage = null; } }
 
-// Les écritures de stock exigent une clé d'idempotence : les aides d'appel des tests en ajoutent une unique quand le test n'en fournit pas.
-// (Les tests qui vérifient l'idempotence ou le refus sans clé passent leur propre clé ou appellent l'API directement.)
+// Les écritures de stock exigent une clé d'idempotence et avertissent d'un doublon probable (409) : les aides d'appel des tests ajoutent une clé unique
+// et confirment le doublon quand le test n'en dit rien. (Les tests qui vérifient l'idempotence, le refus sans clé ou l'avertissement appellent l'API directement.)
 let compteurCle = 0;
-export const avecCle = (corps) => (corps && typeof corps === 'object' && !Array.isArray(corps) && corps.cle === undefined ? { ...corps, cle: `test-cle-${process.pid}-${++compteurCle}` } : corps);
+export const avecCle = (corps) => {
+  if (!corps || typeof corps !== 'object' || Array.isArray(corps)) return corps;
+  return { ...corps, ...(corps.cle === undefined ? { cle: `test-cle-${process.pid}-${++compteurCle}` } : {}), ...(corps.doublon_confirme === undefined ? { doublon_confirme: true } : {}) };
+};

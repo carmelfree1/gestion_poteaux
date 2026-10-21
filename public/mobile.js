@@ -46,6 +46,23 @@ const demander = (titre, { type = 'text', bouton = 'Valider', valeur = '', aide 
   });
 });
 
+// ---------- Doublon probable : écran d'avertissement (le serveur a refusé une opération identique à une opération récente) ----------
+function avertirDoublon(d, enregistrer) {
+  const heure = (ts) => new Date(ts).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  feuille(`<h2>${ico('alert')} Opération identique déjà enregistrée</h2>
+    <ul class="m-resume">${(d.similaires || []).map((s) => `<li>n°${s.id}${s.ref ? ` (${esc(s.ref)})` : ''} · ${esc(heure(s.ts))} · ${esc(s.user_nom || 'un utilisateur')}</li>`).join('')}</ul>
+    <p class="m-note">Il peut s'agir d'un doublon. Deux équipes peuvent pourtant faire la même opération le même jour : à vous de décider.</p>
+    <p class="m-err" id="m-derr" role="alert"></p>
+    <div class="m-duo"><button class="m-bouton" id="m-dnon">Annuler</button><button class="m-bouton pri" id="m-doui">Enregistrer quand même</button></div>`, (p, fermer) => {
+    p.querySelector('#m-dnon').onclick = fermer;
+    p.querySelector('#m-doui').onclick = async () => {
+      const bt = p.querySelector('#m-doui'); bt.disabled = true;
+      try { await enregistrer(); fermer(); }
+      catch (er) { bt.disabled = false; p.querySelector('#m-derr').textContent = er.message; vibrer([30, 40, 30]); }
+    };
+  });
+}
+
 // ---------- Formulaire générique (plein écran) ----------
 function champ(f) {
   const id = `f-${f.nom}`;
@@ -92,6 +109,14 @@ function formulaire(def) {
               retour();
             } catch (er) {
               bt.disabled = false;
+              if (er.data?.code === 'DOUBLON_PROBABLE') {
+                fermer();
+                avertirDoublon(er.data, async () => {
+                  const r = await C.api(def.endpoint(v), { method: 'POST', body: { ...def.corps(v), cle, doublon_confirme: true } });
+                  vibrer(60); C.toast(r.doublon ? 'Déjà enregistré (doublon ignoré).' : def.succes || 'Enregistré.'); retour();
+                });
+                return;
+              }
               if (def.surErreur?.(er, form)) { fermer(); $('#m-err', z).textContent = er.message; return; }
               p.querySelector('#m-err2').textContent = er.message; vibrer([30, 40, 30]);
             }

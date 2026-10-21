@@ -54,7 +54,7 @@ async function monter({ configure = true, retryDelays = [0, 5, 5] } = {}) {
 test('push : une alerte critique arrive chiffrée, signée VAPID, une seule fois', async () => {
   const { db, faux, svc, push, admin, p, fin } = await monter();
   const ap = appareil(faux.base, 'a'); await push.abonner(admin, ap.sub, 'Test');
-  await svc.implantation(admin, { prestataire_id: p, quantite: 5 }); // 25 -> 20 : franchit le seuil
+  await svc.implantation(admin, { doublon_confirme: true, prestataire_id: p, quantite: 5 }); // 25 -> 20 : franchit le seuil
   await svc.settle();
   assert.equal(faux.recus.length, 1);
   const r = faux.recus[0];
@@ -75,7 +75,7 @@ test('push : une alerte critique arrive chiffrée, signée VAPID, une seule fois
   assert.ok(verify('sha256', Buffer.from(`${h}.${c}`), { key: cle, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url')));
   // statut d'envoi tracé, pas de doublon si le stock reste critique ou si on actualise
   assert.match((await svc.listAlertes())[0].statut_envoi, /PUSH : 1\/1 envoyé/);
-  await svc.implantation(admin, { prestataire_id: p, quantite: 3 }); await svc.dashboard(); await svc.stocks();
+  await svc.implantation(admin, { doublon_confirme: true, prestataire_id: p, quantite: 3 }); await svc.dashboard(); await svc.stocks();
   await svc.settle();
   assert.equal(faux.recus.length, 1);
   assert.equal((await db.all("SELECT statut FROM envois_push"))[0].statut, 'OK');
@@ -88,7 +88,7 @@ test('push : destinataires (alertes=1) et son désactivé respectés', async () 
   await push.abonner(admin, a1.sub); await push.abonner(sup, a2.sub);
   await db.run('UPDATE users SET son=0 WHERE id=?', admin.id);
   await db.run('UPDATE users SET alertes=0 WHERE id=?', sup.id); // super admin non destinataire
-  await svc.implantation(admin, { prestataire_id: p, quantite: 6 });
+  await svc.implantation(admin, { doublon_confirme: true, prestataire_id: p, quantite: 6 });
   await svc.settle();
   assert.equal(faux.recus.length, 1);
   assert.equal(faux.recus[0].url, '/push/admin');
@@ -100,7 +100,7 @@ test('push : abonnement expiré (410) retiré ; autres appareils servis', async 
   const { db, faux, svc, push, admin, p, fin } = await monter();
   await push.abonner(admin, appareil(faux.base, 'mort').sub); await push.abonner(admin, appareil(faux.base, 'vivant').sub);
   faux.statuts.push(410); // premier appel : expiré
-  await svc.implantation(admin, { prestataire_id: p, quantite: 6 });
+  await svc.implantation(admin, { doublon_confirme: true, prestataire_id: p, quantite: 6 });
   await svc.settle();
   assert.equal((await db.get('SELECT COUNT(*) n FROM push_subscriptions')).n, 1);
   assert.ok((await db.get("SELECT 1 FROM envois_push WHERE statut='EXPIRE'")));
@@ -112,15 +112,15 @@ test('push : nouvelles tentatives sur erreur serveur, pas sur erreur définitive
   const { db, faux, svc, push, admin, p, fin } = await monter();
   await push.abonner(admin, appareil(faux.base, 'a').sub);
   faux.statuts.push(500, 503); // puis 201
-  await svc.implantation(admin, { prestataire_id: p, quantite: 6 });
+  await svc.implantation(admin, { doublon_confirme: true, prestataire_id: p, quantite: 6 });
   await svc.settle();
   assert.equal(faux.recus.length, 3);
   assert.equal((await db.get("SELECT tentatives t FROM envois_push WHERE statut='OK'")).t, 3);
 
   // échec persistant : 3 tentatives puis ECHEC enregistré
   faux.recus.length = 0; faux.statuts.push(500, 500, 500);
-  await svc.ravitaillement(admin, { prestataire_id: p, quantite: 100, source: 'EXTERNE' });
-  await svc.implantation(admin, { prestataire_id: p, quantite: 100 }); // repasse sous le seuil -> nouvelle alerte
+  await svc.ravitaillement(admin, { doublon_confirme: true, prestataire_id: p, quantite: 100, source: 'EXTERNE' });
+  await svc.implantation(admin, { doublon_confirme: true, prestataire_id: p, quantite: 100 }); // repasse sous le seuil -> nouvelle alerte
   await svc.settle();
   assert.equal(faux.recus.length, 3);
   assert.equal((await db.get("SELECT statut FROM envois_push ORDER BY id DESC LIMIT 1")).statut, 'ECHEC');
@@ -129,8 +129,8 @@ test('push : nouvelles tentatives sur erreur serveur, pas sur erreur définitive
 
   // erreur définitive (400) : une seule tentative
   faux.recus.length = 0; faux.statuts.push(400);
-  await svc.ravitaillement(admin, { prestataire_id: p, quantite: 100, source: 'EXTERNE' });
-  await svc.implantation(admin, { prestataire_id: p, quantite: 100 });
+  await svc.ravitaillement(admin, { doublon_confirme: true, prestataire_id: p, quantite: 100, source: 'EXTERNE' });
+  await svc.implantation(admin, { doublon_confirme: true, prestataire_id: p, quantite: 100 });
   await svc.settle();
   assert.equal(faux.recus.length, 1);
   assert.equal((await svc.stockPrest(p)), 19); // les opérations de stock ont toutes réussi
@@ -141,7 +141,7 @@ test('push : coupure réseau (service injoignable) -> échec tracé, stock intac
   const { db, faux, svc, push, admin, p } = await monter();
   await push.abonner(admin, appareil(faux.base, 'a').sub);
   await new Promise((r) => faux.server.close(r)); // plus personne n'écoute
-  await svc.implantation(admin, { prestataire_id: p, quantite: 6 });
+  await svc.implantation(admin, { doublon_confirme: true, prestataire_id: p, quantite: 6 });
   await svc.settle();
   assert.equal((await db.get("SELECT statut FROM envois_push")).statut, 'ECHEC');
   assert.equal((await svc.stockPrest(p)), 19);
@@ -151,13 +151,13 @@ test('push : coupure réseau (service injoignable) -> échec tracé, stock intac
 test('push : non configuré ou aucun appareil -> alerte enregistrée avec statut explicite', async () => {
   const a = await monter({ configure: false });
   await a.push.abonner(a.admin, appareil(a.faux.base, 'a').sub);
-  await a.svc.implantation(a.admin, { prestataire_id: a.p, quantite: 6 });
+  await a.svc.implantation(a.admin, { doublon_confirme: true, prestataire_id: a.p, quantite: 6 });
   await a.svc.settle();
   assert.equal(a.faux.recus.length, 0);
   assert.match((await a.svc.listAlertes())[0].statut_envoi, /non configuré/);
   a.fin();
   const b = await monter();
-  await b.svc.implantation(b.admin, { prestataire_id: b.p, quantite: 6 });
+  await b.svc.implantation(b.admin, { doublon_confirme: true, prestataire_id: b.p, quantite: 6 });
   await b.svc.settle();
   assert.match((await b.svc.listAlertes())[0].statut_envoi, /aucun appareil abonné/);
   b.fin();
