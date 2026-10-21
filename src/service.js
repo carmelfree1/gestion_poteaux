@@ -7,6 +7,9 @@ export class AppError extends Error {
   }
 }
 
+// Activités possibles d'un prêt (liste déroulante imposée côté serveur ; les anciens prêts gardent leur valeur d'origine)
+export const ACTIVITES = ['Prod FTTH', 'Transf FTTH', 'SAV FTTH', 'BL FTTH', 'Prod FO', 'Derco', 'Maint Preventive', 'Backhaul-Backbone', 'Densification'];
+
 // Droits par role (verifies cote serveur dans chaque fonction metier)
 export const PERMS = {
   super_admin: ['*', 'super'], // tout + gestion des comptes, des prestataires et audit
@@ -173,6 +176,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     if (!b.beneficiaire?.trim()) throw new AppError('PRET', 'Le bénéficiaire est obligatoire.');
     const source = b.source === 'AUTRE' ? 'AUTRE' : 'ODOO';
     const benef = txt(b.beneficiaire.trim(), 100, 'Le bénéficiaire'), activite = txt(b.activite, 100, 'L\'activité'), comm = txt(b.commentaire, 500, 'Le commentaire');
+    if (!ACTIVITES.includes(activite)) throw new AppError('PRET', 'Choisissez l\'activité dans la liste.');
     return run(async (pend) => {
       if (b.cle && await db.get('SELECT 1 FROM ops WHERE cle=?', b.cle)) return applyOp({ cle: b.cle }, pend);
       const n = (await db.get('SELECT COUNT(*)+1 n FROM prets')).n;

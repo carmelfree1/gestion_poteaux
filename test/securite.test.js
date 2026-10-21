@@ -153,7 +153,7 @@ test('entrées : rôle « __proto__ », quantités et textes démesurés, corps 
     await refus(A('/ravitaillements', 'POST', { prestataire_id: prest, quantite: 3_000_000_000, source: 'EXTERNE' }), 'quantité 3 milliards');
     await refus(A('/ravitaillements', 'POST', { prestataire_id: prest, quantite: 1_000_001, source: 'EXTERNE' }), 'quantité au-dessus du maximum');
     await refus(A('/ravitaillements', 'POST', { prestataire_id: prest, quantite: 5, source: 'EXTERNE', commentaire: 'x'.repeat(501) }), 'commentaire trop long');
-    await refus(A('/prets', 'POST', { beneficiaire: 'B'.repeat(101), quantite: 1, source: 'AUTRE' }), 'bénéficiaire trop long');
+    await refus(A('/prets', 'POST', { beneficiaire: 'B'.repeat(101), activite: 'Derco', quantite: 1, source: 'AUTRE' }), 'bénéficiaire trop long');
     await refus(A('/odoo', 'POST', { valeur: 10, date_releve: '2026-01-01', heure_releve: 'pas-une-heure' }), 'heure invalide');
     await refus(S('/prestataires', 'POST', { nom: 'N'.repeat(61) }), 'nom de prestataire trop long');
     for (const corps of ['null', '[]', '5', '"x"']) {

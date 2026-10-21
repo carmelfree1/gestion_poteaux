@@ -267,24 +267,65 @@ const PAGES = {
   },
 
   async prets(el) {
-    const prets = await api('/prets');
+    const [prets, activites] = await Promise.all([api('/prets'), api('/activites')]);
     const canPret = me.droits.includes('pret'), canRet = me.droits.includes('retour');
-    el.innerHTML = (canPret ? `<form class="form" id="f"><h3>Nouveau prêt</h3>
-      <div class="row"><div><label>Date</label><input name="date" type="date" value="${today()}" required></div><div><label>Quantité</label><input name="quantite" type="number" min="1" required></div></div>
-      <label>Bénéficiaire (superviseur)</label><input name="beneficiaire" required><label>Activité</label><input name="activite">
-      <label>Source du stock</label><select name="source"><option value="ODOO">Stock Odoo (déduit d'Odoo)</option><option value="AUTRE">Autre (aucun effet sur les stocks suivis)</option></select>
-      <label>Commentaire</label><input name="commentaire"><p class="err" id="e"></p><button class="pri">Enregistrer le prêt</button></form><br>` : '')
+    const ouverts = prets.filter((p) => p.statut === 'EN COURS');
+    const actions = [...(canPret ? [['pret', 'Prêt : sortie de poteaux']] : []), ...(canRet ? [['retour', 'Restitution : retour de poteaux']] : [])];
+    el.innerHTML = (actions.length ? `<form class="form" id="f"><h3 id="ft">Prêt ou restitution</h3>
+      <label>Action</label><select name="action" id="act">${actions.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+      <div id="b-pret">
+        <div class="row"><div><label>Date</label><input name="date" type="date" value="${today()}" required></div><div><label>Quantité</label><input name="quantite" type="number" min="1" required></div></div>
+        <label>Bénéficiaire (superviseur)</label><input name="beneficiaire" required>
+        <label>Activité</label><select name="activite" required><option value="">Choisir l'activité…</option>${activites.map((a) => `<option>${esc(a)}</option>`).join('')}</select>
+        <label>Source du stock</label><select name="source"><option value="ODOO">Stock Odoo (déduit d'Odoo)</option><option value="AUTRE">Autre (aucun effet sur les stocks suivis)</option></select>
+        <label>Commentaire</label><input name="commentaire">
+      </div>
+      <div id="b-retour" hidden>
+        ${ouverts.length ? `<label>Prêt concerné</label><select name="pret_id" id="rp" required>${ouverts.map((p) => `<option value="${p.id}" data-reste="${p.reste}">${esc(p.ref)} · ${esc(p.beneficiaire)}${p.activite ? ' · ' + esc(p.activite) : ''} · reste ${p.reste}</option>`).join('')}</select>
+        <div class="row"><div><label>Date de restitution</label><input name="r_date" type="date" value="${today()}" required></div><div><label id="rq-l">Quantité restituée</label><input name="r_quantite" id="rq" type="number" min="1" required></div></div>
+        <label>Commentaire</label><input name="r_commentaire">` : '<p class="live">Aucun prêt en cours : il n\'y a rien à restituer.</p>'}
+      </div>
+      <p class="err" id="e"></p><button class="pri" id="fb">Enregistrer le prêt</button></form><br>` : '')
       + table(['Référence', 'Date', 'Bénéficiaire', 'Activité', 'Prêté', 'Restitué', 'Reste à restituer', 'Statut', 'Actions'],
         prets.map((p) => [p.ref, p.date_pret, esc(p.beneficiaire), esc(p.activite || ''), p.quantite, p.restitue, `<b>${p.reste}</b>`, p.statut,
-          canRet && p.statut === 'EN COURS' ? `<button data-r="${p.id}" data-max="${p.reste}">Restitution</button>` : '']));
+          canRet && p.statut === 'EN COURS' ? `<button data-r="${p.id}">Restitution</button>` : '']));
     const f = $('#f');
-    if (f) { let cle = uuid(); f.onsubmit = async (e) => { e.preventDefault(); $('#e').textContent = ''; const b = Object.fromEntries(new FormData(f)); b.quantite = Number(b.quantite); b.cle = cle;
-      if (!confirm(`Prêter ${b.quantite} poteau(x) à ${b.beneficiaire} ?`)) return;
-      try { await api('/prets', { method: 'POST', body: b }); toast('Prêt enregistré.'); cle = uuid(); showPage(); } catch (er) { $('#e').textContent = er.message; } }; }
-    el.querySelectorAll('[data-r]').forEach((b) => (b.onclick = async () => {
-      const q = Number(prompt(`Quantité physiquement restituée (maximum ${b.dataset.max}) :`));
-      if (!q) return;
-      try { await api(`/prets/${b.dataset.r}/retour`, { method: 'POST', body: { quantite: q, cle: uuid() } }); toast('Restitution enregistrée.'); showPage(); } catch (er) { toast(er.message); }
+    if (!f) return;
+    const act = $('#act'), rp = $('#rp'), rq = $('#rq');
+    // Chaque action n'affiche et ne valide que ses propres champs (les champs de l'autre action sont désactivés).
+    const bascule = () => {
+      const retour = act.value === 'retour';
+      $('#b-pret').hidden = retour; $('#b-retour').hidden = !retour;
+      $('#b-pret').querySelectorAll('input,select').forEach((i) => (i.disabled = retour));
+      $('#b-retour').querySelectorAll('input,select').forEach((i) => (i.disabled = !retour));
+      $('#fb').textContent = retour ? 'Enregistrer la restitution' : 'Enregistrer le prêt';
+      $('#fb').disabled = retour && !ouverts.length;
+      $('#e').textContent = '';
+    };
+    const maxRestitution = () => { const r = Number(rp?.selectedOptions[0]?.dataset.reste || 0); if (rq) { rq.max = r; $('#rq-l').textContent = `Quantité restituée (maximum ${r})`; } };
+    act.onchange = bascule; rp?.addEventListener('change', maxRestitution);
+    bascule(); maxRestitution();
+    let clePret = uuid(), cleRetour = uuid();
+    f.onsubmit = async (e) => {
+      e.preventDefault(); $('#e').textContent = '';
+      const b = Object.fromEntries(new FormData(f));
+      try {
+        if (act.value === 'retour') {
+          const q = Number(b.r_quantite);
+          if (!confirm(`Enregistrer la restitution de ${q} poteau(x) pour « ${rp.selectedOptions[0].textContent} » ?`)) return;
+          await api(`/prets/${b.pret_id}/retour`, { method: 'POST', body: { quantite: q, date: b.r_date, commentaire: b.r_commentaire, cle: cleRetour } });
+          toast('Restitution enregistrée.'); cleRetour = uuid();
+        } else {
+          const body = { date: b.date, quantite: Number(b.quantite), beneficiaire: b.beneficiaire, activite: b.activite, source: b.source, commentaire: b.commentaire, cle: clePret };
+          if (!confirm(`Prêter ${body.quantite} poteau(x) à ${body.beneficiaire} (${body.activite}) ?`)) return;
+          await api('/prets', { method: 'POST', body }); toast('Prêt enregistré.'); clePret = uuid();
+        }
+        showPage();
+      } catch (er) { $('#e').textContent = er.message; }
+    };
+    // Le bouton « Restitution » d'une ligne préremplit le formulaire.
+    el.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => {
+      act.value = 'retour'; bascule(); rp.value = b.dataset.r; maxRestitution(); rq.value = ''; f.scrollIntoView({ behavior: 'smooth' }); rq.focus();
     }));
   },
 

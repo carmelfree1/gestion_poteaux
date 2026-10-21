@@ -113,13 +113,16 @@ test('API : un prêt se crée vraiment par POST, se restitue (partiel puis total
   const { server, login, call } = await demarre();
   try {
     const A = call((await login('admin@local.test', 'motdepasse-admin')).cookie);
-    const crea = await A('/prets', 'POST', { beneficiaire: 'Superviseur Test', activite: 'FTTH', quantite: 40, source: 'ODOO', cle: 'pret-api-1' });
+    const crea = await A('/prets', 'POST', { beneficiaire: 'Superviseur Test', activite: 'Prod FTTH', quantite: 40, source: 'ODOO', cle: 'pret-api-1' });
     assert.equal(crea.status, 200);
+    assert.deepEqual((await A('/activites')).data, ['Prod FTTH', 'Transf FTTH', 'SAV FTTH', 'BL FTTH', 'Prod FO', 'Derco', 'Maint Preventive', 'Backhaul-Backbone', 'Densification']);
+    assert.equal((await A('/prets', 'POST', { beneficiaire: 'X', activite: 'FTTH', quantite: 1, source: 'AUTRE' })).status, 400, 'activité hors liste refusée');
+    assert.equal((await A('/prets', 'POST', { beneficiaire: 'X', quantite: 1, source: 'AUTRE' })).status, 400, 'activité obligatoire');
     assert.ok(crea.data.pret_id, 'la réponse doit contenir pret_id (avant : la liste des prêts, sans création)');
     const liste = (await A('/prets')).data;
     assert.equal(liste.length, 1); assert.equal(liste[0].reste, 40);
     assert.equal((await A('/dashboard')).data.odoo.disponible, 80);              // 120 - 40
-    assert.equal((await A('/prets', 'POST', { beneficiaire: 'Superviseur Test', quantite: 40, source: 'ODOO', cle: 'pret-api-1' })).data.doublon, true); // pas de double prêt
+    assert.equal((await A('/prets', 'POST', { beneficiaire: 'Superviseur Test', activite: 'Prod FTTH', quantite: 40, source: 'ODOO', cle: 'pret-api-1' })).data.doublon, true); // pas de double prêt
     assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 15, cle: 'ret-1' })).status, 200);
     assert.equal((await A('/prets')).data[0].reste, 25);
     assert.equal((await A(`/prets/${crea.data.pret_id}/retour`, 'POST', { quantite: 30 })).status, 409);   // plus que le solde

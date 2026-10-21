@@ -91,7 +91,7 @@ test('3. transfert ALPHA 100 -> BETA 20, total terrain inchangé', async () => {
 test('4-6. prêt 40, restitution 15, restitution finale 25', async () => {
   const { svc, users } = await setup();
   await svc.majOdoo(users.odoo, { valeur: 300, date_releve: '2026-10-19' });
-  const { pret_id } = await svc.pret(users.odoo, { beneficiaire: 'Superviseur A', quantite: 40 });
+  const { pret_id } = await svc.pret(users.odoo, { beneficiaire: 'Superviseur A', activite: 'Prod FTTH', quantite: 40 });
   assert.equal((await svc.odooState()).disponible, 260);
   assert.equal((await svc.listPrets())[0].reste, 40);
   await svc.retourPret(users.odoo, pret_id, { quantite: 15 });
@@ -221,7 +221,7 @@ test('contrepassation : correction tracée, rien de supprimé, motif obligatoire
 test('prêt : annulation puis régularisation exigeant un motif', async () => {
   const { svc, users, P } = await setup();
   await svc.majOdoo(users.odoo, { valeur: 100, date_releve: '2026-10-19' });
-  const { op_id } = await svc.pret(users.odoo, { beneficiaire: 'S', quantite: 10 });
+  const { op_id } = await svc.pret(users.odoo, { beneficiaire: 'S', activite: 'Derco', quantite: 10 });
   await svc.annuler(users.odoo, op_id, 'erreur');
   assert.equal((await svc.odooState()).disponible, 100);
   await rejette(svc.regularisation(users.admin, { cible: 'TERRAIN', prestataire_id: P.BETA, delta: 5, motif: '' }), 'MOTIF');

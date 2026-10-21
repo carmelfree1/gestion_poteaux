@@ -5,7 +5,7 @@ import { extname, join, normalize, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env } from './env.js';
 import { openDb } from './db.js';
-import { createService, AppError, can } from './service.js';
+import { createService, AppError, can, ACTIVITES } from './service.js';
 import { analyserClasseur, apercu, importerClasseur } from './import_excel.js';
 import { LIMITES as LIMITES_XLSX } from './xlsx.js';
 import { verifier, hacher, doitEtreRehache, HASH_FACTICE } from './motdepasse.js';
@@ -177,6 +177,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       if (path === '/api/push/cle') return send(res, 200, { configure: push.configured, cle: push.publicKey });
       if (path === '/api/push/appareils') return send(res, 200, await push.appareils(user.id));
       if (path === '/api/push/envois') { need(user, 'super'); return send(res, 200, await push.envois()); }
+      if (path === '/api/activites') return send(res, 200, ACTIVITES);
       if (path === '/api/dashboard') return send(res, 200, await svc.dashboard());
       if (path === '/api/stocks') return send(res, 200, await svc.stocks());
       if (path === '/api/prestataires' && m === 'GET') return send(res, 200, await db.all('SELECT * FROM prestataires ORDER BY nom'));

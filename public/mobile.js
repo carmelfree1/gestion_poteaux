@@ -173,7 +173,7 @@ const VUES = {
   },
 
   async form({ type, presta, pret }) {
-    const [st, d] = await Promise.all([C.api('/stocks'), C.api('/dashboard')]);
+    const [st, d, activites] = await Promise.all([C.api('/stocks'), C.api('/dashboard'), type === 'pret' ? C.api('/activites') : []]);
     const opts = st.map((s) => ({ v: s.id, l: `${s.nom} (${s.stock})` })), odooDispo = d.odoo ? d.odoo.disponible : null;
     const n = (v) => parseInt(v.quantite, 10) || 0;
     const nomDe = (id) => COMPTE_STOCK(st, id)?.nom || '?';
@@ -199,8 +199,8 @@ const VUES = {
         corps: (v) => ({ date: v.date, donneur_id: Number(v.donneur_id), receveur_id: Number(v.receveur_id), quantite: n(v), commentaire: v.commentaire }),
         resume: (v) => [`<b>${n(v)}</b> poteaux`, `De ${esc(nomDe(v.donneur_id))} vers ${esc(nomDe(v.receveur_id))}`] }),
       pret: () => ({ titre: 'Nouveau prêt', endpoint: () => '/prets', succes: 'Prêt enregistré.',
-        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'beneficiaire', type: 'texte', label: 'Bénéficiaire (superviseur)', requis: true }, { nom: 'activite', type: 'texte', label: 'Activité (facultatif)' }, { nom: 'source', type: 'segment', label: 'Source du stock', options: [{ v: 'ODOO', l: 'Stock Odoo' }, { v: 'AUTRE', l: 'Autre' }] }, { nom: 'quantite', type: 'quantite', label: 'Quantité prêtée' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
-        valider: (v) => (!v.beneficiaire?.trim() ? 'Indiquez le bénéficiaire.' : posQ(v) || (v.source === 'ODOO' && (odooDispo == null || n(v) > odooDispo) ? `Stock Odoo insuffisant : ${odooDispo ?? 'aucune référence'}.` : '')),
+        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'beneficiaire', type: 'texte', label: 'Bénéficiaire (superviseur)', requis: true }, { nom: 'activite', type: 'select', label: 'Activité', options: activites.map((a) => ({ v: a, l: a })) }, { nom: 'source', type: 'segment', label: 'Source du stock', options: [{ v: 'ODOO', l: 'Stock Odoo' }, { v: 'AUTRE', l: 'Autre' }] }, { nom: 'quantite', type: 'quantite', label: 'Quantité prêtée' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
+        valider: (v) => (!v.beneficiaire?.trim() ? 'Indiquez le bénéficiaire.' : !v.activite ? 'Choisissez l\'activité.' : posQ(v) || (v.source === 'ODOO' && (odooDispo == null || n(v) > odooDispo) ? `Stock Odoo insuffisant : ${odooDispo ?? 'aucune référence'}.` : '')),
         apercu: (v) => (v.source === 'ODOO' && n(v) && odooDispo != null ? { alerte: n(v) > odooDispo, html: `Odoo : ${odooDispo} → <b>${odooDispo - n(v)}</b>` } : null),
         corps: (v) => ({ date: v.date, beneficiaire: v.beneficiaire, activite: v.activite, source: v.source, quantite: n(v), commentaire: v.commentaire }),
         resume: (v) => [`<b>${n(v)}</b> poteaux prêtés à ${esc(v.beneficiaire)}`, v.source === 'ODOO' ? 'Déduit du stock Odoo' : 'Hors stocks suivis'] }),
@@ -291,12 +291,12 @@ const VUES = {
     const prets = await C.api('/prets');
     return {
       titre: 'Prêts',
-      html: `${droit('pret') ? `<button class="m-bouton pri grand" id="m-np">${ico('plus')}Nouveau prêt</button>` : ''}
+      html: `<div class="m-actions">${droit('pret') ? `<button class="m-bouton pri" id="m-np">${ico('plus')}Nouveau prêt</button>` : ''}${droit('retour') && prets.some((p) => p.statut === 'EN COURS') ? `<button class="m-bouton" id="m-nr">${ico('rotate')}Restitution</button>` : ''}</div>
         <ul class="m-liste">${prets.map((p) => `<li class="m-pret ${p.statut === 'EN COURS' ? '' : 'clos'}"><div class="m-pret-t"><b>${esc(p.beneficiaire)}</b><span>${esc(p.ref)} · ${esc(p.date_pret)}${p.activite ? ' · ' + esc(p.activite) : ''}</span></div>
           <div class="m-barre-p"><i style="width:${p.quantite ? p.restitue / p.quantite * 100 : 0}%"></i></div>
           <div class="m-pret-n"><span>${p.restitue} / ${p.quantite} restitués</span><b>${p.statut === 'EN COURS' ? `reste ${p.reste}` : esc(p.statut)}</b></div>
           ${p.statut === 'EN COURS' && droit('retour') ? `<button class="m-bouton" data-r="${p.id}">${ico('rotate')}Restituer</button>` : ''}</li>`).join('')}</ul>${prets.length ? '' : vide('Aucun prêt enregistré.')}`,
-      lier(z) { z.querySelector('#m-np')?.addEventListener('click', () => ouvrir('form', { type: 'pret' })); z.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => ouvrir('form', { type: 'retour', pret: b.dataset.r }))); },
+      lier(z) { z.querySelector('#m-np')?.addEventListener('click', () => ouvrir('form', { type: 'pret' })); z.querySelector('#m-nr')?.addEventListener('click', () => ouvrir('form', { type: 'retour' })); z.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => ouvrir('form', { type: 'retour', pret: b.dataset.r }))); },
     };
   },
 
