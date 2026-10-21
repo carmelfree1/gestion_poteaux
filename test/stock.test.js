@@ -174,7 +174,7 @@ test('9b. concurrence réelle : 12 demandes simultanées sur 2 connexions Postgr
     const svc2 = createService(db2);
     try {
       await svc.stockInitial(users.admin, P.ALPHA, 50);
-      const jobs = Array.from({ length: 12 }, (_, i) => (i % 2 ? svc : svc2).implantation(users.agent, { prestataire_id: P.ALPHA, quantite: 7, cle: 'c' + i }));
+      const jobs = Array.from({ length: 12 }, (_, i) => (i % 2 ? svc : svc2).implantation(users.agent, { prestataire_id: P.ALPHA, quantite: 7, cle: 'c' + i, doublon_confirme: true }));
       const res = await Promise.allSettled(jobs);
       assert.equal(res.filter((r) => r.status === 'fulfilled').length, 7); // 7 x 7 = 49 <= 50 < 56
       assert.equal(await stock(svc, P.ALPHA), 1);
