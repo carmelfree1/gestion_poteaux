@@ -162,3 +162,8 @@ nav h1 small{display:block;margin-top:2px;font:400 12px/1.2 var(--texte);color:v
 nav h1 span{line-height:1.05}
 .login-logo{display:block;width:min(240px,70%);height:auto;margin:0 auto 18px}
 @media(prefers-color-scheme:dark){.logo-theme{filter:brightness(0) invert(1)}}
+
+/* Fenêtre de modification d'un enregistrement */
+dialog.dlg-mod{width:min(480px,calc(100% - 32px));max-height:90vh;overflow:auto;padding:0;border:1px solid var(--bord);background:var(--card);color:var(--txt)}
+dialog.dlg-mod::backdrop{background:rgba(0,0,0,.45)}
+dialog.dlg-mod .form{margin:0;border:0}

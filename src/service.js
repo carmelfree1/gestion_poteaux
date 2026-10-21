@@ -30,7 +30,8 @@ const VERROU_STOCK = 7001;
 const idValide = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : null; };
 const estDoublon = (e) => e?.code === '23505' || /unique|duplicate key/i.test(e?.message ?? '');
 
-export function createService(db, { notify = () => 0, onAlert = null, onSessionsFermees = () => {} } = {}) {
+export function createService(db, { notify = () => 0, onAlert = null, onSessionsFermees = () => {}, modificateur = '' } = {}) {
+  const compteModificateur = String(modificateur ?? '').trim().toLowerCase(); // e-mail du seul compte autorisé à modifier un enregistrement
   const essaisMdp = new Map(); // essais de changement de mot de passe par utilisateur (session volée : pas de devinette du mot de passe actuel)
   const enAttente = new Set(); // envois push en cours (utile aux tests)
   const now = () => new Date().toISOString();
@@ -371,6 +372,56 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     };
   }
 
+  // --- Modification d'un enregistrement (réservée au compte désigné) ---
+  // Le journal est immuable : une modification = contrepassation de l'opération d'origine + nouvelle opération corrigée, dans UNE transaction.
+  // L'original reste visible (statut ANNULE) et la nouvelle opération pointe vers lui ; tout est tracé dans l'audit avec le motif.
+  const MODIFIABLES = ['IMPLANTATION', 'RAVITAILLEMENT', 'TRANSFERT'];
+  const peutModifier = (user) => !!compteModificateur && String(user?.email ?? '').trim().toLowerCase() === compteModificateur;
+  async function modifierOperation(user, opId, b) {
+    if (!peutModifier(user)) throw new AppError('INTERDIT', 'Seul le compte administrateur désigné peut modifier un enregistrement.', 403);
+    if (!b.motif?.trim()) throw new AppError('MOTIF', 'Un motif est obligatoire pour une modification.');
+    const motif = txt(b.motif, 500, 'Le motif');
+    return run(async (pend) => {
+      if (b.cle && await db.get('SELECT 1 FROM ops WHERE cle=?', b.cle)) return applyOp({ cle: b.cle }, pend);
+      const id = idValide(opId);
+      const op = id ? await db.get('SELECT * FROM ops WHERE id=? FOR UPDATE', id) : undefined;
+      if (!op) throw new AppError('OP', 'Opération introuvable.', 404);
+      if (!MODIFIABLES.includes(op.type)) throw new AppError('OP', 'Ce type d\'opération ne se modifie pas : annulez-la, puis saisissez-la de nouveau.');
+      need(user, TYPE_PERM[op.type]);
+      if (op.statut === 'ANNULE') throw new AppError('OP', 'Opération déjà annulée : elle ne peut plus être modifiée.', 409);
+      const anciennes = await db.all('SELECT * FROM lignes WHERE op_id=? ORDER BY id', op.id);
+      const ref = await currentRef();
+      const contre = anciennes.filter((l) => l.scope === 'TERRAIN' || (ref && l.odoo_ref_id === ref.id)) // comme une annulation : la partie Odoo n'est reprise que si la référence est la même
+        .map((l) => ({ scope: l.scope, prestataire_id: l.prestataire_id, delta: -l.delta }));
+      const date = dateOk(b.date), commentaire = txt(b.commentaire, 500, 'Le commentaire');
+      let lignes, doc = null;
+      if (op.type === 'IMPLANTATION') {
+        const q = qty(b.quantite, 'Le nombre de poteaux implantés'), p = await prest(b.prestataire_id);
+        lignes = [{ scope: 'TERRAIN', prestataire_id: p.id, delta: -q }];
+      } else if (op.type === 'RAVITAILLEMENT') {
+        const q = qty(b.quantite), p = await prest(b.prestataire_id); doc = txt(b.reference, 100, 'La référence');
+        lignes = [...(b.source === 'ODOO' ? [{ scope: 'ODOO', delta: -q }] : []), { scope: 'TERRAIN', prestataire_id: p.id, delta: q }];
+      } else {
+        const q = qty(b.quantite), d = await prest(b.donneur_id), r = await prest(b.receveur_id); doc = txt(b.reference, 100, 'La référence');
+        if (d.id === r.id) throw new AppError('TRANSFERT', 'Le donneur et le receveur doivent être différents.');
+        lignes = [{ scope: 'TERRAIN', prestataire_id: d.id, delta: -q }, { scope: 'TERRAIN', prestataire_id: r.id, delta: q }];
+      }
+      // Ordre d'application : celui qui ne fait JAMAIS passer un stock sous zéro (ex. passer une implantation de 20 à 30 poteaux avec 25 en stock est valable : net -10).
+      const cle = (l) => `${l.scope}:${l.prestataire_id ?? ''}`, stock0 = new Map();
+      for (const l of [...contre, ...lignes]) if (!stock0.has(cle(l))) stock0.set(cle(l), l.scope === 'TERRAIN' ? await stockPrest(l.prestataire_id) : (await odooState())?.disponible);
+      const valide = (seq) => { const s = new Map(stock0); for (const part of seq) for (const l of part) { const v = s.get(cle(l)); if (v === undefined) continue; s.set(cle(l), v + l.delta); if (v + l.delta < 0 && l.delta < 0) return false; } return true; };
+      const correction = { type: op.type, cle: b.cle, date, user, commentaire, doc, lignes, op_origine: op.id };
+      const annulation = { type: 'CONTREPASSATION', date: todayStr(), user, commentaire: `Modification de l'opération n°${op.id} : ${motif}`, lignes: contre, op_origine: op.id };
+      const ordre = valide([contre, lignes]) ? [annulation, correction] : valide([lignes, contre]) ? [correction, annulation] : null;
+      if (!ordre) throw new AppError('STOCK_INSUFFISANT', 'Cette modification ferait passer un stock sous zéro : corrigez d\'abord les opérations suivantes.', 409);
+      let ctr, neuve;
+      for (const o of ordre) { const r = await applyOp(o, pend); if (o === annulation) ctr = r; else neuve = r; }
+      await db.run("UPDATE ops SET statut='ANNULE', annulee_par=? WHERE id=?", ctr.op_id, op.id);
+      const resume = (ls) => ls.map((l) => ({ prestataire_id: l.prestataire_id ?? null, scope: l.scope, delta: l.delta }));
+      await audit(user, 'MODIFICATION', { op: op.id, nouvelle_op: neuve.op_id, motif, avant: { date: op.date_op, commentaire: op.commentaire, reference: op.reference_doc, lignes: resume(anciennes) }, apres: { date, commentaire, reference: doc, lignes: resume(lignes) } });
+      return { op_id: neuve.op_id, ancienne_op: op.id, doublon: false };
+    });
+  }
   async function history({ from, to, prestataire_id, user_id, type, q, limit = 200 } = {}) {
     const w = [], a = [];
     if (from) { w.push('o.date_op>=?'); a.push(from); }
@@ -557,7 +608,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     settle: () => Promise.all([...enAttente]),
     logConnexion, listConnexions, listAudit, listSessions, revoquerSessions, listUtilisateurs,
     tx: db.tx, can, param, seuils, etatDe, audit, stockPrest, odooState, stocks, dashboard, history, listPrets, listAlertes, listRefs, verifier,
-    ravitaillement, implantation, transfert, pret, retourPret, regularisation, majOdoo, annuler, stockInitial, alertesInitiales,
+    ravitaillement, implantation, transfert, pret, retourPret, regularisation, majOdoo, annuler, modifierOperation, peutModifier, stockInitial, alertesInitiales,
     creerUtilisateur, majUtilisateur, ajouterPrestataire, majPrestataire, majParams, changerMotDePasse, maintenance,
   };
 }

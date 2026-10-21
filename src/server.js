@@ -29,7 +29,8 @@ export function pushDepuisEnv() {
 // Politique de sécurité du contenu : scripts uniquement de l'application ; polices Google (Barlow, Public Sans) ; images et masques d'icônes en data:
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
-export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env('TRUST_PROXY') === '1' } = {}) {
+// modificateur : e-mail du SEUL compte autorisé à modifier un enregistrement (par défaut MODIFICATEUR_EMAIL, sinon le compte ADMIN_EMAIL de l'environnement).
+export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env('TRUST_PROXY') === '1', modificateur = env('MODIFICATEUR_EMAIL') || env('ADMIN_EMAIL') || '' } = {}) {
   const push = createPush(db, pushOptions);
   const clients = new Set(); // flux SSE ouverts : { res, user }
   const notify = (evt) => {
@@ -47,7 +48,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       if ((token && c.user.token === token) || (userId && c.user.id === userId && c.user.token !== sauf)) { try { c.res.end(); } catch {} clients.delete(c); }
     }
   };
-  const svc = createService(db, { notify, onAlert: (a) => push.envoyerAlerte(a), onSessionsFermees: (userId, sauf) => fermerFlux({ userId, sauf }) });
+  const svc = createService(db, { notify, onAlert: (a) => push.envoyerAlerte(a), onSessionsFermees: (userId, sauf) => fermerFlux({ userId, sauf }), modificateur });
   // Derriere un tunnel / reverse proxy HTTPS : n'activer TRUST_PROXY=1 que si le serveur n'est joignable QUE par ce proxy
   // (HOST=127.0.0.1). Sinon un client pourrait falsifier son adresse IP.
   const clientIp = (req) => {
@@ -157,7 +158,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       req.on('close', () => { clearInterval(ping); clients.delete(c); });
       return;
     }
-    if (path === '/api/me') return send(res, 200, { ...user, token: undefined, droits: ['odoo_ref', 'ravitaillement', 'implantation', 'transfert', 'pret', 'retour', 'regul_terrain', 'regul_odoo', 'admin', 'super'].filter((p) => can(user, p === 'admin' ? '*' : p)) });
+    if (path === '/api/me') return send(res, 200, { ...user, token: undefined, droits: ['odoo_ref', 'ravitaillement', 'implantation', 'transfert', 'pret', 'retour', 'regul_terrain', 'regul_odoo', 'admin', 'super'].filter((p) => can(user, p === 'admin' ? '*' : p)).concat(svc.peutModifier(user) ? ['modifier'] : []) });
     if (path === '/api/me/prefs' && m === 'PATCH') {
       const b = await readBody(req);
       await db.run('UPDATE users SET son=? WHERE id=?', b.son ? 1 : 0, user.id);
@@ -228,6 +229,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
         let mm;
         if ((mm = /^\/api\/prets\/(\d+)\/retour$/.exec(path))) r = await svc.retourPret(user, mm[1], b);
         else if ((mm = /^\/api\/operations\/(\d+)\/annuler$/.exec(path))) r = await svc.annuler(user, mm[1], b.motif);
+        else if (m === 'PATCH' && (mm = /^\/api\/operations\/(\d+)$/.exec(path))) r = await svc.modifierOperation(user, mm[1], b);
         else if ((mm = /^\/api\/utilisateurs\/(\d+)\/revoquer$/.exec(path))) r = await svc.revoquerSessions(user, mm[1]);
         else if ((mm = /^\/api\/utilisateurs\/(\d+)$/.exec(path))) r = await svc.majUtilisateur(user, mm[1], b);
         else if ((mm = /^\/api\/prestataires\/(\d+)$/.exec(path))) r = await svc.majPrestataire(user, mm[1], b);

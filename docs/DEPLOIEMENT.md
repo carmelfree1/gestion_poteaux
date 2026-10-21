@@ -55,7 +55,8 @@ Les sessions et les abonnements push ne sont **pas** copiés : ils appartiennent
 2. Render lit `render.yaml` et demande les secrets (copiez-les depuis `.env.production`) :
    - `DATABASE_URL` : l'adresse **Neon** de l'étape 1.
    - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:` + une vraie adresse).
-   - `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` : des valeurs quelconques (10 caractères minimum). Elles ne servent que si la base est vide ; après l'étape 2, elle ne l'est pas.
+   - `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` : des valeurs quelconques (10 caractères minimum). Elles ne servent que si la base est vide ;
+   - **attention : `ADMIN_EMAIL` désigne aussi le seul compte autorisé à MODIFIER un enregistrement** (bouton « Modifier » de l'historique). Mettez-y l'adresse **réelle** du compte administrateur concerné. Pour désigner un autre compte sans toucher à `ADMIN_EMAIL`, ajoutez la variable `MODIFICATEUR_EMAIL` (adresse exacte du compte) ; après l'étape 2, elle ne l'est pas.
 3. **Apply** : Render construit et démarre l'application (quelques minutes).
 4. Quand l'état passe à **Live**, ouvrez `https://poteaux-web-xxxx.onrender.com` : écran de connexion avec le logo.
 5. Connectez-vous avec **vos comptes habituels** (mêmes mots de passe : ils ont été copiés). Contrôlez : Odoo 150, terrain 807, total 957, 3 prestataires critiques.

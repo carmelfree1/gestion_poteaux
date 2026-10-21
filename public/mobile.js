@@ -102,6 +102,37 @@ function formulaire(def) {
   };
 }
 
+// ---------- Modification d'un enregistrement (compte administrateur désigné uniquement) ----------
+// L'original reste dans l'historique (annulé par contrepassation) ; la version corrigée est créée et tracée avec le motif.
+async function modifierMobile(o) {
+  const st = await C.api('/stocks');
+  const terr = o.lignes.filter((l) => l.scope === 'TERRAIN'), odoo = o.lignes.some((l) => l.scope === 'ODOO');
+  const opts = (sel) => '<option value="">Choisir…</option>' + st.map((s) => `<option value="${s.id}" ${String(s.id) === String(sel) ? 'selected' : ''}>${esc(s.nom)}</option>`).join('');
+  const quantite = o.type === 'IMPLANTATION' ? -terr[0].delta : o.type === 'RAVITAILLEMENT' ? terr[0].delta : terr.find((l) => l.delta > 0).delta;
+  const bloc = (label, html) => `<div class="m-champ"><label>${label}</label>${html}</div>`;
+  const presta = o.type === 'TRANSFERT'
+    ? bloc('Prestataire donneur', `<select name="donneur_id">${opts(terr.find((l) => l.delta < 0)?.prestataire_id)}</select>`) + bloc('Prestataire receveur', `<select name="receveur_id">${opts(terr.find((l) => l.delta > 0)?.prestataire_id)}</select>`)
+    : bloc('Prestataire', `<select name="prestataire_id">${opts(terr[0]?.prestataire_id)}</select>`);
+  const source = o.type === 'RAVITAILLEMENT' ? bloc('Source du stock', `<select name="source"><option value="EXTERNE">Source externe (Odoo inchangé)</option><option value="ODOO" ${odoo ? 'selected' : ''}>Stock Odoo (déduit d'Odoo)</option></select>`) : '';
+  const reference = o.type === 'IMPLANTATION' ? '' : bloc('Référence (facultatif)', `<input name="reference" value="${esc(o.reference_doc || '')}">`);
+  feuille(`<h2>Modifier l'opération n°${o.id}</h2><p class="m-note">${esc(C.TYPES[o.type] || o.type)} · l'original reste dans l'historique (annulé), la correction est tracée avec votre motif.</p>
+    <form id="m-mf">${bloc('Date', `<input name="date" type="date" value="${esc(o.date_op)}">`)}${source}${presta}${bloc('Quantité', `<input name="quantite" type="number" inputmode="numeric" min="1" step="1" value="${quantite}">`)}${reference}
+      ${bloc('Commentaire (facultatif)', `<input name="commentaire" value="${esc(o.commentaire || '')}">`)}${bloc('Motif de la modification (obligatoire)', '<input name="motif" placeholder="Ex. erreur de saisie">')}
+      <p class="m-err" id="m-merr" role="alert"></p>
+      <div class="m-duo"><button type="button" class="m-bouton" id="m-mnon">Fermer</button><button class="m-bouton pri" id="m-moui">Enregistrer</button></div></form>`, (p, fermer) => {
+    p.querySelector('#m-mnon').onclick = fermer;
+    const cle = C.uuid();
+    p.querySelector('#m-mf').onsubmit = async (e) => {
+      e.preventDefault();
+      const b = Object.fromEntries(new FormData(e.target));
+      for (const k of ['quantite', 'prestataire_id', 'donneur_id', 'receveur_id']) if (b[k] !== undefined) b[k] = Number(b[k]);
+      const bt = p.querySelector('#m-moui'); bt.disabled = true;
+      try { await C.api(`/operations/${o.id}`, { method: 'PATCH', body: { ...b, cle } }); vibrer(40); C.toast('Enregistrement modifié.'); fermer(); afficher(true); }
+      catch (er) { bt.disabled = false; p.querySelector('#m-merr').textContent = er.message; vibrer([30, 40, 30]); }
+    };
+  });
+}
+
 // ---------- Navigation ----------
 const vueCourante = () => etat.pile.at(-1) || { nom: etat.onglet };
 function ouvrir(nom, params = {}) { etat.pile.push({ nom, params }); history.pushState({ m: 1 }, ''); afficher(); window.scrollTo(0, 0); }
@@ -274,11 +305,12 @@ const VUES = {
       html: `<form class="m-filtres" id="m-f"><select name="type" aria-label="Type"><option value="">Tous les types</option>${Object.entries(C.TYPES).map(([k, v]) => `<option value="${k}" ${k === type ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
           <select name="presta" aria-label="Prestataire"><option value="">Tous les prestataires</option>${st.map((s) => `<option value="${s.id}" ${String(s.id) === String(presta) ? 'selected' : ''}>${esc(s.nom)}</option>`).join('')}</select>
           <input name="q" type="search" placeholder="Référence ou commentaire" value="${esc(q)}"></form>
-        <ul class="m-ops">${h.map((o) => `${ligneOp(o)}${o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && C.me.droits.length ? `<li class="m-op-act"><button class="m-lien del" data-c="${o.id}">${ico('x')}Annuler cette opération</button></li>` : ''}`).join('')}</ul>${h.length ? '' : vide('Aucune opération pour ces filtres.', 'search')}`,
+        <ul class="m-ops">${h.map((o) => `${ligneOp(o)}${o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && C.me.droits.length ? `<li class="m-op-act">${C.me.droits.includes('modifier') && ['IMPLANTATION', 'RAVITAILLEMENT', 'TRANSFERT'].includes(o.type) ? `<button class="m-lien" data-m="${o.id}">${ico('pencil')}Modifier</button> ` : ''}<button class="m-lien del" data-c="${o.id}">${ico('x')}Annuler cette opération</button></li>` : ''}`).join('')}</ul>${h.length ? '' : vide('Aucune opération pour ces filtres.', 'search')}`,
       lier(z) {
         const f = $('#m-f', z); let t;
         f.addEventListener('change', () => { const v = Object.fromEntries(new FormData(f)); etat.pile[etat.pile.length - 1].params = v; afficher(true); });
         f.elements.q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => f.dispatchEvent(new Event('change')), 500); });
+        z.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => modifierMobile(h.find((o) => String(o.id) === b.dataset.m)).catch((er) => C.toast(er.message))));
         z.querySelectorAll('[data-c]').forEach((b) => (b.onclick = async () => {
           const motif = await demander('Motif de la correction', { bouton: 'Annuler l\'opération', aide: 'Le motif est obligatoire et conservé dans l\'historique.' }); if (!motif) return;
           try { await C.api(`/operations/${b.dataset.c}/annuler`, { method: 'POST', body: { motif } }); vibrer(60); C.toast('Opération annulée par contrepassation.'); afficher(true); } catch (er) { C.toast(er.message); }

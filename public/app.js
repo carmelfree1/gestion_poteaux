@@ -221,7 +221,7 @@ const PAGES = {
     const s = await api('/stocks');
     return table(['Prestataire', 'Stock disponible', 'État', 'Dernier ravitaillement'],
       s.map((x) => [`<b>${esc(x.nom)}</b>`, x.stock, tagEtat(x.etat), esc(x.dernier_ravitaillement || '—')]))
-      + (me.role === 'admin' ? '<p><a href="/api/export/stocks.csv">Exporter en CSV</a></p>' : '');
+      + (me.droits.includes('admin') ? '<p><a href="/api/export/stocks.csv">Exporter en CSV</a></p>' : '');
   },
 
   async odoo(el) {
@@ -347,13 +347,13 @@ const PAGES = {
   },
 
   async historique(el) {
-    const [pr, us] = await Promise.all([api('/prestataires'), me.role === 'admin' ? api('/utilisateurs') : []]);
+    const [pr, us] = await Promise.all([api('/prestataires'), me.droits.includes('super') ? api('/utilisateurs') : []]);
     el.innerHTML = `<form class="filters" id="hf"><input type="date" name="from" title="Du"><input type="date" name="to" title="Au">
       <select name="prestataire_id"><option value="">Tous prestataires</option>${prestOptions(pr)}</select>
       <select name="type"><option value="">Tous types</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       ${us.length ? `<select name="user_id"><option value="">Tous utilisateurs</option>${us.map((u) => `<option value="${u.id}">${esc(u.nom)}</option>`).join('')}</select>` : ''}
       <input name="q" placeholder="Référence / commentaire / n°"></form><div id="hl"></div>
-      ${me.role === 'admin' ? '<p><a href="/api/export/historique.csv">Exporter en CSV</a></p>' : ''}`;
+      ${me.droits.includes('admin') ? '<p><a href="/api/export/historique.csv">Exporter en CSV</a></p>' : ''}`;
     const load = async () => { const p = new URLSearchParams([...new FormData($('#hf'))].filter(([, v]) => v)); $('#hl').innerHTML = histTable(await api('/historique?' + p), true); bindCancel(); };
     $('#hf').oninput = load; await load();
   },
@@ -479,19 +479,60 @@ function pageImportExcel(sp, options = {}) {
   };
 }
 
+// Opérations dont l'enregistrement peut être modifié (réservé au compte administrateur désigné : droit « modifier »).
+const MODIFIABLES = ['IMPLANTATION', 'RAVITAILLEMENT', 'TRANSFERT'];
+const opsVues = new Map();
 function histTable(ops, withActions) {
+  ops.forEach((o) => opsVues.set(o.id, o));
+  const annulable = (o) => withActions && o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && me.droits.length > 0;
+  const modifiable = (o) => annulable(o) && me.droits.includes('modifier') && MODIFIABLES.includes(o.type);
   return table(['N°', 'Date', 'Type', 'Détail', 'Avant → Après', 'Utilisateur', 'Statut', 'Commentaire', ''],
     ops.map((o) => [o.id, `${esc(o.date_op)}<br><small>${fmtTs(o.ts)}</small>`, esc(TYPES[o.type] || o.type),
       o.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join('<br>') || '—',
-      o.lignes.map((l) => `${l.avant} → ${l.apres}`).join('<br>') || '—', esc(o.user_nom || ''), `<span class="tag ${o.statut}">${o.statut}</span>`, esc(o.commentaire || ''),
-      withActions && o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && me.droits.length > 0
-        ? `<button class="del" data-c="${o.id}">Annuler</button>` : '']));
+      o.lignes.map((l) => `${l.avant} → ${l.apres}`).join('<br>') || '—', esc(o.user_nom || ''), `<span class="tag ${o.statut}">${o.statut}</span>`,
+      esc(o.commentaire || '') + (o.op_origine && o.type !== 'CONTREPASSATION' ? `<br><small>Correction de l'opération n°${o.op_origine}</small>` : ''),
+      [modifiable(o) ? `<button data-m="${o.id}">Modifier</button>` : '', annulable(o) ? `<button class="del" data-c="${o.id}">Annuler</button>` : ''].join(' ')]));
 }
 function bindCancel() {
   document.querySelectorAll('[data-c]').forEach((b) => (b.onclick = async () => {
     const motif = prompt('Motif de la correction (obligatoire) :'); if (!motif) return;
     try { await api(`/operations/${b.dataset.c}/annuler`, { method: 'POST', body: { motif } }); toast('Opération annulée par contrepassation.'); } catch (er) { toast(er.message); }
   }));
+  document.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => modifierOperation(opsVues.get(Number(b.dataset.m))).catch((er) => toast(er.message))));
+}
+
+// Fenêtre de modification d'un enregistrement : l'original reste dans l'historique (annulé par contrepassation), la version corrigée est créée et tracée avec le motif.
+async function modifierOperation(o) {
+  const st = await api('/stocks');
+  const terr = o.lignes.filter((l) => l.scope === 'TERRAIN'), odoo = o.lignes.some((l) => l.scope === 'ODOO');
+  const opts = (sel) => '<option value="">— choisir —</option>' + st.map((s) => `<option value="${s.id}" ${String(s.id) === String(sel) ? 'selected' : ''}>${esc(s.nom)}</option>`).join('');
+  const quantite = o.type === 'IMPLANTATION' ? -terr[0].delta : o.type === 'RAVITAILLEMENT' ? terr[0].delta : terr.find((l) => l.delta > 0).delta;
+  const prestataires = o.type === 'TRANSFERT'
+    ? `<label>Prestataire donneur</label><select name="donneur_id" required>${opts(terr.find((l) => l.delta < 0)?.prestataire_id)}</select><label>Prestataire receveur</label><select name="receveur_id" required>${opts(terr.find((l) => l.delta > 0)?.prestataire_id)}</select>`
+    : `<label>Prestataire</label><select name="prestataire_id" required>${opts(terr[0]?.prestataire_id)}</select>`;
+  const source = o.type === 'RAVITAILLEMENT' ? `<label>Source du stock</label><select name="source"><option value="EXTERNE">Source externe (Odoo inchangé)</option><option value="ODOO" ${odoo ? 'selected' : ''}>Stock Odoo (déduit d'Odoo)</option></select>` : '';
+  const reference = o.type === 'IMPLANTATION' ? '' : `<label>Référence (facultatif)</label><input name="reference" value="${esc(o.reference_doc || '')}">`;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'dlg-mod';
+  dlg.innerHTML = `<form class="form" id="mf"><h3>Modifier l'opération n°${o.id} · ${esc(TYPES[o.type] || o.type)}</h3>
+    <label>Date</label><input name="date" type="date" value="${esc(o.date_op)}" required>${source}${prestataires}
+    <label>Quantité</label><input name="quantite" type="number" min="1" step="1" value="${quantite}" required>${reference}
+    <label>Commentaire (facultatif)</label><input name="commentaire" value="${esc(o.commentaire || '')}">
+    <label>Motif de la modification (obligatoire)</label><input name="motif" required placeholder="Ex. erreur de saisie sur la quantité">
+    <p class="err" id="me"></p>
+    <div class="filters"><button class="pri">Enregistrer la modification</button><button type="button" id="mx">Fermer</button></div>
+    <p class="live">L'enregistrement d'origine reste dans l'historique (statut ANNULE) ; la version corrigée apparaît à la suite, avec votre motif dans le journal d'audit.</p></form>`;
+  document.body.append(dlg); dlg.showModal();
+  const fermer = () => { dlg.close(); dlg.remove(); };
+  dlg.querySelector('#mx').onclick = fermer; dlg.addEventListener('cancel', () => dlg.remove());
+  let cle = uuid();
+  dlg.querySelector('#mf').onsubmit = async (e) => {
+    e.preventDefault(); dlg.querySelector('#me').textContent = '';
+    const b = Object.fromEntries(new FormData(e.target));
+    for (const k of ['quantite', 'prestataire_id', 'donneur_id', 'receveur_id']) if (b[k] !== undefined) b[k] = Number(b[k]);
+    try { await api(`/operations/${o.id}`, { method: 'PATCH', body: { ...b, cle } }); toast('Enregistrement modifié.'); fermer(); showPage(true); }
+    catch (er) { dlg.querySelector('#me').textContent = er.message; }
+  };
 }
 
 // Formulaire generique
