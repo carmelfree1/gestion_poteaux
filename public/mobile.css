@@ -172,3 +172,12 @@ input[role=switch]:checked::after{transform:translateX(22px)}
 
 .m-logo{width:30px;height:30px;flex:none;object-fit:contain}
 .m-logo[hidden]{display:none}
+
+/* Import Excel */
+.m-pastille{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:99px;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--mut) 18%,transparent);color:var(--txt)}
+.m-pastille.ok{background:color-mix(in srgb,var(--ok) 20%,transparent);color:var(--ok)}
+.m-pastille.vig{background:color-mix(in srgb,var(--warn) 22%,transparent);color:var(--warn)}
+.m-pastille.mal{background:color-mix(in srgb,var(--bad) 20%,transparent);color:var(--bad)}
+label.m-bouton{cursor:pointer}
+.m-faits.grille{display:grid;grid-template-columns:1fr 1fr;overflow:visible;margin:16px 0 0;padding:0}
+.m-faits.grille div{min-width:0}

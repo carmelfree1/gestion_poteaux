@@ -256,7 +256,7 @@ const VUES = {
   },
 
   async plus() {
-    const rows = [['historique', 'history', 'Historique', null], ['prets', 'undo', 'Prêts et restitutions', null], ['odoo', 'refresh', 'Stock Odoo', null], ['parametres', 'sliders', 'Paramètres', 'admin'], ['super', 'shield', 'Super administration', 'super'], ['compte', 'user', 'Mon compte', null]]
+    const rows = [['historique', 'history', 'Historique', null], ['prets', 'undo', 'Prêts et restitutions', null], ['odoo', 'refresh', 'Stock Odoo', null], ['parametres', 'sliders', 'Paramètres', 'admin'], ['import', 'database', 'Import Excel', 'admin'], ['super', 'shield', 'Super administration', 'super'], ['compte', 'user', 'Mon compte', null]]
       .filter((r) => !r[3] || droit(r[3]));
     return {
       titre: 'Plus',
@@ -297,6 +297,62 @@ const VUES = {
           <div class="m-pret-n"><span>${p.restitue} / ${p.quantite} restitués</span><b>${p.statut === 'EN COURS' ? `reste ${p.reste}` : esc(p.statut)}</b></div>
           ${p.statut === 'EN COURS' && droit('retour') ? `<button class="m-bouton" data-r="${p.id}">${ico('rotate')}Restituer</button>` : ''}</li>`).join('')}</ul>${prets.length ? '' : vide('Aucun prêt enregistré.')}`,
       lier(z) { z.querySelector('#m-np')?.addEventListener('click', () => ouvrir('form', { type: 'pret' })); z.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => ouvrir('form', { type: 'retour', pret: b.dataset.r }))); },
+    };
+  },
+
+  // Import d'un classeur Excel (administrateurs) : analyse sans rien écrire, puis import après confirmation.
+  async import() {
+    const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const STATUT = { ok: ['À importer', 'ok'], deja_importe: ['Déjà importé', 'vig'], doublon_fichier: ['Doublon dans le fichier', 'vig'], prestataire_inconnu: ['Prestataire inconnu', 'mal'], invalide: ['Valeur invalide', 'mal'], ignore_a_des_mouvements: ['Ignoré : a déjà des mouvements', 'vig'] };
+    const pastille = (st) => { const [t, c] = STATUT[st] || [st, 'vig']; return `<span class="m-pastille ${c}">${esc(t)}</span>`; };
+    const envoyer = async (fichier, mode) => {
+      const r = await fetch('/api/import/excel?mode=' + mode, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': XLSX_TYPE }, body: fichier });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.erreur || "Erreur pendant l'import");
+      return data;
+    };
+    return {
+      titre: 'Import Excel',
+      html: `<p class="m-aide carte">${ico('info')}<span>Choisissez un classeur Excel (.xlsx, 5 Mo maximum) avec la feuille <b>MOUVEMENTS</b> et/ou <b>STOCKS PRESTATAIRES</b>. Il est d'abord <b>analysé sans rien écrire</b> ; vous confirmez ensuite. Réimporter le même fichier ne crée aucun doublon.</span></p>
+        <label class="m-bouton grand" for="m-xfichier">${ico('file')}<span id="m-xnom">Choisir un fichier Excel</span></label>
+        <input type="file" id="m-xfichier" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+        <button class="m-bouton pri grand" id="m-xanalyser" disabled>${ico('search')}Analyser le fichier</button>
+        <div id="m-xres"></div>`,
+      lier(z) {
+        const input = z.querySelector('#m-xfichier'), btn = z.querySelector('#m-xanalyser'), res = z.querySelector('#m-xres');
+        input.onchange = () => { z.querySelector('#m-xnom').textContent = input.files[0]?.name || 'Choisir un fichier Excel'; btn.disabled = !input.files[0]; res.innerHTML = ''; };
+        btn.onclick = async () => {
+          const f = input.files[0]; if (!f) return;
+          btn.disabled = true; res.innerHTML = vide('Analyse en cours…', 'refresh');
+          try {
+            const a = await envoyer(f, 'apercu'), r = a.resume;
+            const aImporter = r.a_importer + a.prestataires.filter((p) => p.statut === 'ok').length + (a.odoo?.statut === 'ok' ? 1 : 0);
+            res.innerHTML = `<h2 class="m-h">${ico('check')}Résultat de l'analyse</h2>
+              <div class="m-faits grille"><div><b>${r.a_importer}</b><span>à importer</span></div><div><b>${r.deja_importes + r.doublons_fichier}</b><span>déjà vus</span></div><div><b>${r.prestataire_inconnu}</b><span>prestataire inconnu</span></div><div><b>${r.anomalies}</b><span>anomalies</span></div></div>
+              ${a.ignorees.length ? `<p class="m-note">Feuilles ignorées : ${a.ignorees.map(esc).join(', ')}${a.prets_non_importes ? ` (dont ${a.prets_non_importes} ligne(s) de prêts, non importées)` : ''}.</p>` : ''}
+              ${a.prestataires.length ? `<h2 class="m-h">${ico('building')}Stocks initiaux</h2><ul class="m-ops">${a.prestataires.map((p) => `<li class="m-op"><span class="m-op-i">${ico('building')}</span><div><b>${esc(p.nom)} : ${p.stock_initial ?? '—'}</b><span>${p.nouveau ? 'nouveau prestataire' : 'prestataire existant'}</span>${pastille(p.statut)}</div></li>`).join('')}</ul>` : ''}
+              ${a.odoo ? `<h2 class="m-h">${ico('database')}Stock Odoo</h2><p>${a.odoo.valeur ?? '—'} poteaux au ${esc(a.odoo.date_releve || '—')} ${a.odoo.statut === 'incomplet' ? '<span class="m-pastille mal">valeur ou date manquante : ignoré</span>' : pastille(a.odoo.statut)}</p>` : ''}
+              ${a.mouvements.length ? `<h2 class="m-h">${ico('history')}Mouvements${a.mouvements_total > a.mouvements.length ? ` (${a.mouvements.length} premiers sur ${a.mouvements_total})` : ''}</h2><ul class="m-ops">${a.mouvements.map((m) => `<li class="m-op"><span class="m-op-i">${ico(ICONE_OP[m.type] || 'file')}</span><div><b>${esc(m.prestataire)} · ${m.type === 'RAVITAILLEMENT' ? 'Ravitaillement' : 'Implantation'} ${m.quantite}</b><span>${esc(m.date)} · ligne ${m.ligne}${m.commentaire ? ' · ' + esc(m.commentaire) : ''}</span>${pastille(m.statut)}</div></li>`).join('')}</ul>` : ''}
+              ${a.anomalies.length ? `<h2 class="m-h">${ico('alert')}Anomalies (non importées)</h2><ul class="m-ops">${a.anomalies.map((x) => `<li class="m-op annule"><span class="m-op-i">${ico('alert')}</span><div><b>${x.ligne ? 'Ligne ' + x.ligne : esc(x.feuille || '')}</b><span>${esc(x.raison)}</span></div></li>`).join('')}</ul>` : ''}
+              <button class="m-bouton pri grand" id="m-ximporter" ${aImporter ? '' : 'disabled'}>${ico('check')}Importer (${aImporter} élément${aImporter > 1 ? 's' : ''})</button>
+              <p class="m-note">Les ravitaillements importés sont traités comme venant d'une source <b>externe</b> : le stock Odoo n'est pas déduit. Tout reste dans l'historique et dans l'audit.</p>`;
+            const b = res.querySelector('#m-ximporter');
+            btn.disabled = false;
+            if (!b || b.disabled) return;
+            b.onclick = async () => {
+              if (!confirm(`Importer ${aImporter} élément(s) depuis « ${f.name} » ?`)) return;
+              b.disabled = true;
+              try {
+                const rp = await envoyer(f, 'importer'), t = rp.resume;
+                vibrer(30); C.toast('Import terminé.');
+                res.innerHTML = `<h2 class="m-h">${ico('check')}Import terminé</h2><p><b>${t.importees}</b> mouvement(s) importé(s), ${t.prestataires} prestataire(s) créé(s), ${t.stocks_initiaux} stock(s) initial(aux), Odoo : ${esc(t.odoo ?? 'inchangé')}, ${t.doublons} doublon(s) ignoré(s), <b>${t.rejetees}</b> rejeté(s).</p>
+                  ${rp.rejetees.length ? `<ul class="m-ops">${rp.rejetees.map((x) => `<li class="m-op annule"><span class="m-op-i">${ico('alert')}</span><div><b>${esc(x.element || 'Ligne ' + x.ligne)}</b><span>${esc(x.raison)}</span></div></li>`).join('')}</ul>` : ''}`;
+                input.value = ''; z.querySelector('#m-xnom').textContent = 'Choisir un fichier Excel'; btn.disabled = true;
+              } catch (er) { b.disabled = false; C.toast(er.message, true); }
+            };
+          } catch (er) { res.innerHTML = vide(esc(er.message), 'alert'); btn.disabled = false; }
+        };
+      },
     };
   },
 
