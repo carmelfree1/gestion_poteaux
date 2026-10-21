@@ -41,3 +41,29 @@ pr.append([d('2026-03-02'), 'Superviseur X', 3]); pr.append([d('2026-03-03'), 'S
 
 wb.save('test/fixture.xlsx')
 print('test/fixture.xlsx écrit')
+
+
+# --- Implantations journalières (import depuis la page « Implantations journalières ») ---
+wb2 = openpyxl.Workbook()
+im = wb2.active; im.title = 'IMPLANTATIONS'
+im['A1'] = 'IMPLANTATIONS JOURNALIERES'
+for c, t in enumerate(['Date', 'Prestataire', 'Poteaux implantés', 'Commentaire'], 1): im.cell(3, c, t)
+lignes2 = [
+    (d('2026-02-01'), 'PRESTA A', 20, 'chantier 1'),   # 4 : additionnée avec la ligne 5
+    (d('2026-02-01'), 'PRESTA A', 15, 'chantier 2'),   # 5
+    (d('2026-02-01'), 'PRESTA B', 40, None),           # 6
+    (d('2026-02-01'), 'PRESTA C', 12, None),           # 7 : stock insuffisant (8 disponibles)
+    (d('2026-02-02'), 'PRESTA B', 0, None),            # 8 : zéro, ignorée sans erreur
+    (d('2026-02-02'), 'PRESTA A', None, None),         # 9 : vide, ignorée sans erreur
+    (d('2026-02-02'), 'PRESTA D', 5, None),            # 10 : prestataire inconnu
+    ('03/02/2026', 'presta a', 10, None),              # 11 : date en texte, casse normalisée
+    (d('2026-02-03'), 'PRESTA B', -3, None),           # 12 : quantité négative
+    (None, 'PRESTA B', 7, None),                       # 13 : sans date -> date par défaut
+    (None, 'TOTAL', 99, None),                         # 14 : ligne de total ignorée
+]
+for i, l in enumerate(lignes2, 4):
+    for c, v in enumerate(l, 1):
+        cell = im.cell(i, c, v)
+        if isinstance(v, dt.datetime): cell.number_format = 'dd/mm/yyyy'
+wb2.save('test/fixture_implantations.xlsx')
+print('test/fixture_implantations.xlsx écrit')

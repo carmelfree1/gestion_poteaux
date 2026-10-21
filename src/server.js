@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { env } from './env.js';
 import { openDb } from './db.js';
 import { createService, AppError, can, ACTIVITES } from './service.js';
-import { analyserClasseur, apercu, importerClasseur } from './import_excel.js';
+import { analyserClasseur, analyserImplantations, apercu, importerClasseur } from './import_excel.js';
 import { LIMITES as LIMITES_XLSX } from './xlsx.js';
 import { verifier, hacher, doitEtreRehache, HASH_FACTICE } from './motdepasse.js';
 import { createPush } from './push.js';
@@ -165,11 +165,12 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     }
     need(user, 'lire');
     if (importXlsx && m === 'POST') {
-      need(user, '*'); // administrateurs et super administrateur
+      const implantations = q.type === 'implantations';
+      need(user, implantations ? 'implantation' : '*'); // administrateurs et super administrateur
       const tampon = await readRaw(req, LIMITES_XLSX.archive);
       let data;
-      try { data = analyserClasseur(tampon); } catch (e) { throw new AppError('IMPORT', e.message, 400); }
-      if (q.mode === 'importer') { const rapport = await importerClasseur(db, user, data); notify({ type: 'change' }); return send(res, 200, rapport); }
+      try { data = implantations ? analyserImplantations(tampon, q.date) : analyserClasseur(tampon); } catch (e) { throw new AppError('IMPORT', e.message, 400); }
+      if (q.mode === 'importer') { const rapport = await importerClasseur(db, user, data, svc); notify({ type: 'change' }); return send(res, 200, rapport); }
       return send(res, 200, await apercu(db, data));
     }
     // Routes de LECTURE : uniquement GET/HEAD. Sans cette garde, « POST /api/prets » était intercepté par la lecture et ne créait jamais de prêt.

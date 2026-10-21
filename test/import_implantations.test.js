@@ -1,0 +1,83 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createApp } from '../src/server.js';
+import { creerComptes, importer } from '../src/seed.js';
+import { analyserImplantations } from '../src/import_excel.js';
+import { baseVide, fermerBase } from './helpers.js';
+
+after(fermerBase);
+const XLSX = readFileSync(new URL('./fixture_implantations.xlsx', import.meta.url));
+const CLASSEUR_MOUVEMENTS = readFileSync(new URL('./fixture.xlsx', import.meta.url));
+const TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+test('implantations : lecture, lignes additionnées par prestataire et par date, lignes vides ou nulles ignorées', () => {
+  const r = analyserImplantations(XLSX, '2026-02-04');
+  assert.equal(r.mode, 'implantations'); assert.deepEqual(r.prestataires, []); assert.equal(r.odoo, null);
+  assert.deepEqual(r.mouvements.map((m) => [m.date, m.prestataire, m.quantite]), [
+    ['2026-02-01', 'PRESTA A', 35], ['2026-02-01', 'PRESTA B', 40], ['2026-02-01', 'PRESTA C', 12], ['2026-02-02', 'PRESTA D', 5], ['2026-02-03', 'PRESTA A', 10], ['2026-02-04', 'PRESTA B', 7]]);
+  assert.ok(r.mouvements.every((m) => m.type === 'IMPLANTATION'));
+  assert.match(r.mouvements[0].commentaire, /chantier 1 \/ chantier 2 – 2 lignes additionnées/);
+  assert.deepEqual(r.anomalies.map((a) => a.ligne), [12], 'seule la quantité négative est une anomalie (zéro, vide et TOTAL sont ignorés)');
+  // Sans date par défaut, la ligne sans date devient une anomalie
+  const sans = analyserImplantations(XLSX);
+  assert.equal(sans.mouvements.length, 5);
+  assert.deepEqual(sans.anomalies.map((a) => a.ligne), [12, 13]);
+  assert.match(sans.anomalies[1].raison, /date manquante/);
+  assert.throws(() => analyserImplantations(XLSX, '31/02/2026'), /Date par défaut invalide/);
+  // Un classeur sans colonnes prestataire/quantité est refusé clairement
+  assert.throws(() => analyserImplantations(Buffer.from('pas un classeur')), /archive invalide/);
+});
+
+test('implantations : un classeur « mouvements » donne uniquement ses implantations (les ravitaillements sont signalés)', () => {
+  const r = analyserImplantations(CLASSEUR_MOUVEMENTS, '2026-03-01');
+  assert.ok(r.mouvements.length > 0 && r.mouvements.every((m) => m.type === 'IMPLANTATION'));
+  assert.ok(r.anomalies.some((a) => /ravitaillement|Ravitaillement/.test(a.raison) || /type/.test(a.raison)));
+});
+
+test("API : l'import d'implantations déduit le stock de chaque prestataire, prévient du stock insuffisant, alerte et ne double rien", async () => {
+  const db = await baseVide();
+  await creerComptes(db, { super_admin: 'motdepasse-super', admin: 'motdepasse-admin' });
+  await importer(db, JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)))); // PRESTA A 60, B 300, C 8
+  const { server } = createApp(db);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const r = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@local.test', mot_de_passe: 'motdepasse-admin' }) });
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  const envoyer = async (mode, date = '2026-02-04', corps = XLSX) => {
+    const x = await fetch(`${base}/api/import/excel?type=implantations&mode=${mode}&date=${date}`, { method: 'POST', headers: { 'Content-Type': TYPE, cookie }, body: corps });
+    return { status: x.status, data: await x.json().catch(() => null) };
+  };
+  const stocks = async () => Object.fromEntries((await db.all("SELECT p.nom, COALESCE(SUM(l.delta),0) AS s FROM prestataires p LEFT JOIN lignes l ON l.prestataire_id=p.id AND l.scope='TERRAIN' GROUP BY p.nom")).map((x) => [x.nom, Number(x.s)]));
+  try {
+    assert.equal((await fetch(`${base}/api/import/excel?type=implantations&mode=apercu`, { method: 'POST', headers: { 'Content-Type': TYPE }, body: XLSX })).status, 401);
+    const avant = await stocks();
+    const ap = await envoyer('apercu');
+    assert.equal(ap.status, 200); assert.equal(ap.data.mode, 'implantations');
+    assert.deepEqual(ap.data.resume, { a_importer: 4, deja_importes: 0, doublons_fichier: 0, prestataire_inconnu: 1, stock_insuffisant: 1, anomalies: 1, prestataires_nouveaux: 0 });
+    assert.equal(ap.data.mouvements.find((m) => m.prestataire === 'PRESTA C').statut, 'stock_insuffisant');
+    assert.equal(ap.data.mouvements.find((m) => m.prestataire === 'PRESTA D').statut, 'prestataire_inconnu');
+    assert.deepEqual(ap.data.mouvements.filter((m) => m.prestataire === 'PRESTA A').map((m) => m.stock_apres), [25, 15], 'stock restant simulé');
+    assert.deepEqual(await stocks(), avant, "l'aperçu n'écrit rien");
+
+    const alertesAvant = (await db.get('SELECT COUNT(*) n FROM alertes')).n;
+    const im = await envoyer('importer');
+    assert.equal(im.status, 200); assert.equal(im.data.resume.importees, 4); assert.equal(im.data.resume.rejetees, 2); // C (stock) et D (inconnu)
+    assert.deepEqual(await stocks(), { 'PRESTA A': 15, 'PRESTA B': 253, 'PRESTA C': 8 }); // 60-35-10 ; 300-40-7 ; inchangé
+    assert.equal((await db.get("SELECT COUNT(*) n FROM ops WHERE type='IMPLANTATION'")).n, 4);
+    assert.equal((await db.get('SELECT COUNT(*) n FROM alertes')).n, alertesAvant + 1, 'PRESTA A passe sous le seuil critique : alerte créée');
+    assert.equal((await db.get("SELECT COUNT(*) n FROM audit WHERE action='IMPORT_IMPLANTATIONS'")).n, 1);
+    assert.equal((await db.get("SELECT COUNT(*) n FROM ops WHERE commentaire LIKE '%2 lignes additionnées%'")).n, 1);
+
+    // Ré-import du même fichier : aucune double déduction
+    const re = await envoyer('importer');
+    assert.equal(re.data.resume.importees, 0);
+    assert.deepEqual(await stocks(), { 'PRESTA A': 15, 'PRESTA B': 253, 'PRESTA C': 8 });
+    const ap2 = await envoyer('apercu');
+    assert.equal(ap2.data.resume.a_importer, 0); assert.equal(ap2.data.resume.deja_importes, 4);
+
+    // Date par défaut invalide ou fichier non reconnu : refus propre
+    assert.equal((await envoyer('apercu', '2026-13-45')).status, 400);
+    assert.equal((await envoyer('apercu', '2026-02-04', Buffer.from('pas un excel'))).status, 400);
+  } finally { server.close(); }
+});

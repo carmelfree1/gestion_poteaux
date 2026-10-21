@@ -258,7 +258,12 @@ const PAGES = {
     };
   },
 
-  async implantations(el) { return simpleForm(el, 'Implantation journalière', '/implantations', [['date'], ['prestataire', 'prestataire_id', true], ['quantite', 'Nombre de poteaux implantés'], ['commentaire']], 'implantation', 'Enregistrer l\'implantation'); },
+  async implantations(el) {
+    await simpleForm(el, 'Implantation journalière', '/implantations', [['date'], ['prestataire', 'prestataire_id', true], ['quantite', 'Nombre de poteaux implantés'], ['commentaire']], 'implantation', 'Enregistrer l\'implantation');
+    if (!me.droits.includes('implantation')) return;
+    const z = document.createElement('section'); z.className = 'form'; z.style.marginTop = '18px'; el.append(z);
+    pageImportExcel(z, { type: 'implantations' });
+  },
   async ravitaillements(el) {
     return simpleForm(el, 'Ravitaillement', '/ravitaillements', [['date'], ['source'], ['prestataire', 'prestataire_id', true], ['quantite', 'Quantité livrée'], ['reference', 'Référence du bon (facultatif)'], ['commentaire']], 'ravitaillement', 'Enregistrer le ravitaillement');
   },
@@ -419,43 +424,53 @@ const PAGES = {
   },
 };
 
-// --- Import Excel (super administrateur) : analyse sans rien écrire, puis import après confirmation ---
+// --- Import Excel (administrateurs) : analyse sans rien écrire, puis import après confirmation ---
+// options.type = 'implantations' : fichier d'implantations journalières (déduites du stock de chaque prestataire), depuis la page Implantations.
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-async function envoyerExcel(fichier, mode) {
-  const r = await fetch('/api/import/excel?mode=' + mode, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': XLSX_TYPE }, body: fichier });
+async function envoyerExcel(fichier, mode, options = {}) {
+  const q = new URLSearchParams({ mode });
+  if (options.type) q.set('type', options.type);
+  if (options.date) q.set('date', options.date);
+  const r = await fetch('/api/import/excel?' + q, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': XLSX_TYPE }, body: fichier });
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) { me = null; render(); throw new Error('Session expirée'); }
   if (!r.ok) throw new Error(data.erreur || "Erreur pendant l'import");
   return data;
 }
-const STATUT_IMPORT = { ok: ['À importer', 'CONFORME'], deja_importe: ['Déjà importé', 'VIGILANCE'], doublon_fichier: ['Doublon dans le fichier', 'VIGILANCE'], prestataire_inconnu: ['Prestataire inconnu', 'CRITIQUE'], invalide: ['Valeur invalide', 'CRITIQUE'], ignore_a_des_mouvements: ['Ignoré (a déjà des mouvements)', 'VIGILANCE'] };
+const STATUT_IMPORT = { ok: ['À importer', 'CONFORME'], deja_importe: ['Déjà importé', 'VIGILANCE'], doublon_fichier: ['Doublon dans le fichier', 'VIGILANCE'], prestataire_inconnu: ['Prestataire inconnu', 'CRITIQUE'], stock_insuffisant: ['Stock insuffisant', 'CRITIQUE'], invalide: ['Valeur invalide', 'CRITIQUE'], ignore_a_des_mouvements: ['Ignoré (a déjà des mouvements)', 'VIGILANCE'] };
 const tagImport = (s) => { const [t, c] = STATUT_IMPORT[s] || [s, 'VIGILANCE']; return `<span class="tag ${c}">${esc(t)}</span>`; };
-function pageImportExcel(sp) {
-  sp.innerHTML = `<p class="live">Importez un classeur Excel (.xlsx, 5 Mo maximum) : feuille <b>MOUVEMENTS</b> (Date, Prestataire, Type = Ravitaillement ou Implantation, Quantité, Commentaire) et/ou feuille <b>STOCKS PRESTATAIRES</b> (Partenaire, Stock initial, Stock Odoo total, Date du relevé). Le fichier est d'abord <b>analysé sans rien écrire</b> ; vous confirmez ensuite. Réimporter le même fichier ne crée aucun doublon.</p>
-    <form class="filters" id="xf"><input type="file" id="xfile" accept=".xlsx" required><button class="pri">${ico('search')}Analyser le fichier</button></form><div id="xr"></div>`;
-  const zone = $('#xr');
-  $('#xf').onsubmit = async (e) => {
-    e.preventDefault(); const f = $('#xfile').files[0]; if (!f) return;
+function pageImportExcel(sp, options = {}) {
+  const impl = options.type === 'implantations';
+  sp.innerHTML = impl
+    ? `<h3>Importer les implantations depuis Excel</h3><p class="live">Colonnes : <b>Prestataire</b>, <b>Poteaux implantés</b> (ou Quantité), et facultativement <b>Date</b> et <b>Commentaire</b>. Les poteaux implantés sont <b>déduits automatiquement du stock</b> de chaque prestataire. Les lignes d'un même prestataire et d'une même date sont additionnées ; une quantité vide ou à 0 est ignorée. Le fichier est d'abord analysé <b>sans rien écrire</b> ; réimporter le même fichier ne déduit rien deux fois.</p>
+      <form class="filters" id="xf"><input type="file" id="xfile" accept=".xlsx" required><label>Date par défaut <input type="date" id="xdate" value="${today()}" title="Utilisée pour les lignes sans date"></label><button class="pri">${ico('search')}Analyser le fichier</button></form><div id="xr"></div>`
+    : `<p class="live">Importez un classeur Excel (.xlsx, 5 Mo maximum) : feuille <b>MOUVEMENTS</b> (Date, Prestataire, Type = Ravitaillement ou Implantation, Quantité, Commentaire) et/ou feuille <b>STOCKS PRESTATAIRES</b> (Partenaire, Stock initial, Stock Odoo total, Date du relevé). Le fichier est d'abord <b>analysé sans rien écrire</b> ; vous confirmez ensuite. Réimporter le même fichier ne crée aucun doublon.</p>
+      <form class="filters" id="xf"><input type="file" id="xfile" accept=".xlsx" required><button class="pri">${ico('search')}Analyser le fichier</button></form><div id="xr"></div>`;
+  const zone = sp.querySelector('#xr'), opt = () => (impl ? { type: 'implantations', date: sp.querySelector('#xdate').value || undefined } : {});
+  sp.querySelector('#xf').onsubmit = async (e) => {
+    e.preventDefault(); const f = sp.querySelector('#xfile').files[0]; if (!f) return;
     zone.innerHTML = '<p class="live">Analyse en cours…</p>';
     try {
-      const a = await envoyerExcel(f, 'apercu'), r = a.resume;
+      const a = await envoyerExcel(f, 'apercu', opt()), r = a.resume;
       const aImporter = r.a_importer + a.prestataires.filter((p) => p.statut === 'ok').length + (a.odoo?.statut === 'ok' ? 1 : 0);
+      const colStock = a.mouvements.some((m) => m.stock_apres !== undefined);
       zone.innerHTML = `<h3 style="margin:14px 0 6px">Résultat de l'analyse</h3>
-        <p>${a.mouvements_total} mouvement(s) lu(s) : <b>${r.a_importer}</b> à importer, ${r.deja_importes} déjà importé(s), ${r.doublons_fichier} doublon(s) dans le fichier, ${r.prestataire_inconnu} prestataire(s) inconnu(s), <b>${r.anomalies}</b> ligne(s) en anomalie.
+        <p>${a.mouvements_total} ${impl ? 'implantation(s)' : 'mouvement(s)'} lu(s) : <b>${r.a_importer}</b> à importer, ${r.deja_importes} déjà importé(s), ${r.doublons_fichier} doublon(s) dans le fichier, ${r.prestataire_inconnu} prestataire(s) inconnu(s), ${r.stock_insuffisant ? `<b>${r.stock_insuffisant}</b> refusée(s) pour stock insuffisant, ` : ''}<b>${r.anomalies}</b> ligne(s) en anomalie.
         ${a.ignorees.length ? `<br><small>Feuilles ignorées : ${a.ignorees.map(esc).join(', ')}${a.prets_non_importes ? ` (dont ${a.prets_non_importes} ligne(s) de prêts, non importées)` : ''}.</small>` : ''}</p>
         ${a.prestataires.length ? '<h4 style="margin:12px 0 4px">Prestataires et stocks initiaux</h4>' + table(['Prestataire', 'Stock initial', 'Dans l’application', 'État'], a.prestataires.map((p) => [esc(p.nom), p.stock_initial ?? '—', p.nouveau ? 'nouveau' : 'existant', tagImport(p.statut)])) : ''}
         ${a.odoo ? `<h4 style="margin:12px 0 4px">Stock Odoo</h4><p>${a.odoo.valeur ?? '—'} poteaux au ${esc(a.odoo.date_releve || '—')} ${a.odoo.statut === 'incomplet' ? '<span class="tag CRITIQUE">valeur ou date manquante : ignoré</span>' : tagImport(a.odoo.statut)}</p>` : ''}
-        ${a.mouvements.length ? `<h4 style="margin:12px 0 4px">Mouvements${a.mouvements_total > a.mouvements.length ? ` (${a.mouvements.length} premiers sur ${a.mouvements_total})` : ''}</h4>` + table(['Ligne', 'Date', 'Prestataire', 'Type', 'Quantité', 'Commentaire', 'État'], a.mouvements.map((m) => [m.ligne, esc(m.date), esc(m.prestataire), esc(m.type), m.quantite, esc(m.commentaire || ''), tagImport(m.statut)])) : ''}
+        ${a.mouvements.length ? `<h4 style="margin:12px 0 4px">${impl ? 'Implantations' : 'Mouvements'}${a.mouvements_total > a.mouvements.length ? ` (${a.mouvements.length} premières sur ${a.mouvements_total})` : ''}</h4>` + table(['Ligne', 'Date', 'Prestataire', ...(impl ? [] : ['Type']), 'Quantité', ...(colStock ? ['Stock restant'] : []), 'Commentaire', 'État'],
+          a.mouvements.map((m) => [m.ligne, esc(m.date), esc(m.prestataire), ...(impl ? [] : [esc(m.type)]), m.quantite, ...(colStock ? [m.stock_apres ?? '—'] : []), esc(m.commentaire || ''), tagImport(m.statut)])) : ''}
         ${a.anomalies.length ? '<h4 style="margin:12px 0 4px">Anomalies (non importées)</h4>' + table(['Feuille', 'Ligne', 'Problème'], a.anomalies.map((x) => [esc(x.feuille || ''), x.ligne ?? '—', esc(x.raison)])) : ''}
         <div class="filters" style="margin-top:12px"><button class="pri" id="ximp" ${aImporter ? '' : 'disabled'}>${ico('check')}Importer (${aImporter} élément(s))</button></div>
-        <p class="live">Les ravitaillements importés sont traités comme venant d'une source <b>externe</b> : le stock Odoo n'est pas déduit. Chaque élément importé reste dans l'historique et dans l'audit.</p>`;
-      const b = $('#ximp'); if (!b || b.disabled) return;
+        <p class="live">${impl ? 'Chaque implantation importée est <b>déduite du stock</b> du prestataire, apparaît dans l\'historique et peut être annulée (contrepassation). Un stock qui passe sous le seuil critique déclenche l\'alerte habituelle.' : 'Les ravitaillements importés sont traités comme venant d\'une source <b>externe</b> : le stock Odoo n\'est pas déduit. Chaque élément importé reste dans l\'historique et dans l\'audit.'}</p>`;
+      const b = zone.querySelector('#ximp'); if (!b || b.disabled) return;
       b.onclick = async () => {
-        if (!confirm(`Importer ${aImporter} élément(s) depuis « ${f.name} » ? Les opérations importées s'ajoutent à l'historique (annulables par contrepassation).`)) return;
+        if (!confirm(`Importer ${aImporter} élément(s) depuis « ${f.name} » ?${impl ? ' Les poteaux implantés seront déduits du stock des prestataires.' : ''}`)) return;
         b.disabled = true;
         try {
-          const rp = await envoyerExcel(f, 'importer'), s = rp.resume;
-          zone.innerHTML = `<h3 style="margin:14px 0 6px">Import terminé</h3><p><b>${s.importees}</b> mouvement(s) importé(s), ${s.prestataires} prestataire(s) créé(s), ${s.stocks_initiaux} stock(s) initial(aux), Odoo : ${esc(s.odoo ?? 'inchangé')}, ${s.doublons} doublon(s) ignoré(s), <b>${s.rejetees}</b> rejeté(s).</p>
+          const rp = await envoyerExcel(f, 'importer', opt()), s = rp.resume;
+          zone.innerHTML = `<h3 style="margin:14px 0 6px">Import terminé</h3><p><b>${s.importees}</b> ${impl ? 'implantation(s) importée(s) et déduite(s) du stock' : 'mouvement(s) importé(s)'}${impl ? '' : `, ${s.prestataires} prestataire(s) créé(s), ${s.stocks_initiaux} stock(s) initial(aux), Odoo : ${esc(s.odoo ?? 'inchangé')}`}, ${s.doublons} doublon(s) ignoré(s), <b>${s.rejetees}</b> rejeté(s).</p>
             ${rp.rejetees.length ? table(['Élément', 'Raison'], rp.rejetees.map((x) => [esc(x.element || 'ligne ' + x.ligne), esc(x.raison)])) : ''}`;
           toast('Import terminé.');
         } catch (er) { b.disabled = false; toast(er.message, true); }

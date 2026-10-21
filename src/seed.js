@@ -26,10 +26,10 @@ export async function creerComptes(db, motsDePasse = {}) {
 }
 
 // Importe le JSON produit par tools/xlsx_to_json.py. Rien n'est invente : une ligne invalide est rejetee et signalee.
-export async function importer(db, data, acteur = null) {
+export async function importer(db, data, acteur = null, service = null) {
   const admin = acteur ?? await db.get("SELECT * FROM users WHERE actif=1 ORDER BY (role='admin') DESC, id LIMIT 1");
   if (!admin) throw new Error('Aucun administrateur : créez les comptes avant l\'import.');
-  const svc = createService(db);
+  const svc = service ?? createService(db); // le service du serveur déclenche les alertes de stock critique et le temps réel
   const rapport = { prestataires: 0, stocks_initiaux: 0, odoo: null, importees: [], doublons: [], rejetees: [], a_verifier: [] };
 
   for (const p of data.prestataires ?? []) {
@@ -54,7 +54,7 @@ export async function importer(db, data, acteur = null) {
     const cle = 'import:odoo:' + data.odoo.date_releve;
     const r = await svc.majOdoo(admin, { valeur: data.odoo.valeur, date_releve: data.odoo.date_releve, motif: 'Import Excel – relevé Odoo', cle });
     rapport.odoo = r.doublon ? 'déjà importé' : data.odoo.valeur;
-  } else rapport.rejetees.push({ element: 'stock Odoo', raison: 'valeur ou date de relevé manquante' });
+  } else if (data.odoo !== undefined && data.odoo !== null) rapport.rejetees.push({ element: 'stock Odoo', raison: 'valeur ou date de relevé manquante' });
 
   const vus = new Set();
   for (const m of data.mouvements ?? []) {

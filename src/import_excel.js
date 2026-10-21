@@ -78,6 +78,49 @@ export function analyserClasseur(buffer) {
   return sortie;
 }
 
+/**
+ * Classeur d'implantations journalières -> données d'import (uniquement des IMPLANTATION, qui seront déduites du stock de chaque prestataire).
+ * Colonnes reconnues (en-têtes, accents et majuscules ignorés) : Prestataire/Partenaire | Quantité/Poteaux implantés | Date (facultative) | Commentaire (facultatif).
+ * Les lignes d'un même prestataire et d'une même date sont additionnées. Une quantité vide ou nulle est ignorée sans erreur.
+ * @param dateDefaut date (AAAA-MM-JJ) utilisée pour les lignes sans date, ou pour un fichier sans colonne date.
+ */
+export function analyserImplantations(buffer, dateDefaut = null) {
+  const defaut = dateDefaut ? enDate(dateDefaut) : null;
+  if (dateDefaut && !defaut) throw new Error('Date par défaut invalide.');
+  const { feuilles } = lireClasseur(buffer);
+  const sortie = { mode: 'implantations', prestataires: [], odoo: null, mouvements: [], anomalies: [], feuilles: feuilles.map((f) => f.nom), ignorees: [], prets_non_importes: 0 };
+  const estQuantite = (c) => !/^date/.test(norm(c)) && /implant|quantite|poteaux|nombre|qte/.test(norm(c));
+  const entete = (f) => f.lignes.findIndex((l, i) => i < 40 && l.some((c) => /prestataire|partenaire/.test(norm(c))) && l.some(estQuantite));
+  const rang = (f) => (norm(f.nom).includes('implant') ? 0 : norm(f.nom).includes('mouvement') ? 1 : 2);
+  const f = [...feuilles].sort((a, b) => rang(a) - rang(b)).find((x) => entete(x) >= 0);
+  if (!f) throw new Error('Aucune feuille reconnue : le classeur doit avoir des colonnes « Prestataire » et « Quantité » (ou « Poteaux implantés »), et facultativement « Date » et « Commentaire ».');
+  sortie.ignorees = feuilles.filter((x) => x !== f).map((x) => x.nom);
+  const h = entete(f), tete = f.lignes[h];
+  const cp = tete.findIndex((c) => /prestataire|partenaire/.test(norm(c)));
+  const cq = tete.some((c) => /implante|implantation/.test(norm(c)) && estQuantite(c)) ? tete.findIndex((c) => /implante|implantation/.test(norm(c)) && estQuantite(c)) : tete.findIndex(estQuantite);
+  const cd = tete.findIndex((c) => /^date/.test(norm(c))), ct = tete.findIndex((c) => /^type/.test(norm(c))), cc = tete.findIndex((c) => /commentaire|remarque|observation/.test(norm(c)));
+  const groupes = new Map();
+  for (let i = h + 1; i < f.lignes.length; i++) {
+    const l = f.lignes[i], ligne = i + 1;
+    if (!l.some((c) => c !== undefined && c !== null && c !== '')) continue;
+    const p = nom(l[cp]);
+    if (/^TOTAL/.test(p)) continue;
+    const brut = l[cq];
+    if (brut === undefined || brut === null || brut === '' || brut === 0) continue; // rien implanté ce jour-là
+    if (ct >= 0 && texte(l[ct]) && !/^implant/.test(norm(l[ct]))) { sortie.anomalies.push({ feuille: f.nom, ligne, raison: `ligne ignorée : type « ${texte(l[ct])} » (seules les implantations sont importées)` }); continue; }
+    const date = cd >= 0 && l[cd] !== undefined && l[cd] !== '' ? enDate(l[cd]) : defaut, q = enEntier(brut);
+    const raison = !p ? 'prestataire manquant' : !date ? (cd >= 0 && l[cd] ? 'date illisible' : 'date manquante (indiquez une date par défaut)') : !(q > 0) ? 'quantité négative ou non entière' : null;
+    if (raison) { sortie.anomalies.push({ feuille: f.nom, ligne, raison }); continue; }
+    const cle = date + '|' + p, g = groupes.get(cle) ?? { ligne, date, prestataire: p, type: 'IMPLANTATION', quantite: 0, commentaires: [], lignes: 0 };
+    g.quantite += q; g.lignes++; const c = cc >= 0 ? texte(l[cc]) : ''; if (c && !g.commentaires.includes(c)) g.commentaires.push(c);
+    groupes.set(cle, g);
+  }
+  sortie.mouvements = [...groupes.values()].sort((a, b) => a.date.localeCompare(b.date) || a.ligne - b.ligne)
+    .map(({ commentaires, lignes, ...m }) => ({ ...m, commentaire: [commentaires.join(' / '), lignes > 1 ? `${lignes} lignes additionnées` : ''].filter(Boolean).join(' – ') || null }));
+  if (sortie.mouvements.length > MAX_MOUVEMENTS) throw new Error(`Trop de lignes (${sortie.mouvements.length}) : maximum ${MAX_MOUVEMENTS} par import, découpez le fichier.`);
+  return sortie;
+}
+
 /** Prévisualisation : ce que l'import ferait, sans rien écrire. */
 export async function apercu(db, data) {
   const existants = new Map((await db.all('SELECT id, nom FROM prestataires')).map((p) => [p.nom, p.id]));
@@ -94,26 +137,34 @@ export async function apercu(db, data) {
   const odoo = data.odoo && data.odoo.valeur !== undefined && data.odoo.date_releve
     ? { ...data.odoo, statut: (await dejaCle('import:odoo:' + data.odoo.date_releve)) ? 'deja_importe' : 'ok' }
     : data.odoo ? { ...data.odoo, statut: 'incomplet' } : null;
+  // Simulation du stock de chaque prestataire, dans l'ordre exact de l'import : une implantation qui le ferait passer sous zéro sera refusée.
+  const stock = new Map((await db.all("SELECT p.nom, COALESCE(SUM(l.delta),0) AS s FROM prestataires p LEFT JOIN lignes l ON l.prestataire_id=p.id AND l.scope='TERRAIN' GROUP BY p.nom")).map((x) => [x.nom, Number(x.s)]));
+  for (const p of prestataires) if (p.statut === 'ok') stock.set(p.nom, (stock.get(p.nom) ?? 0) + p.stock_initial);
   const vus = new Set(), lignes = [];
   for (const m of data.mouvements) {
     const signature = [m.date, m.prestataire, m.type, m.quantite].join('|');
-    const statut = !existants.has(m.prestataire) && !declares.has(m.prestataire) ? 'prestataire_inconnu' : vus.has(signature) ? 'doublon_fichier' : (await dejaCle(`import:mvt:${signature}`)) ? 'deja_importe' : 'ok';
+    let statut = !existants.has(m.prestataire) && !declares.has(m.prestataire) ? 'prestataire_inconnu' : vus.has(signature) ? 'doublon_fichier' : (await dejaCle(`import:mvt:${signature}`)) ? 'deja_importe' : 'ok';
+    let stock_apres;
+    if (statut === 'ok') {
+      const avant = stock.get(m.prestataire) ?? 0, apres = avant + (m.type === 'RAVITAILLEMENT' ? m.quantite : -m.quantite);
+      if (apres < 0) statut = 'stock_insuffisant'; else { stock.set(m.prestataire, apres); stock_apres = apres; }
+    }
     vus.add(signature);
-    lignes.push({ ...m, statut });
+    lignes.push({ ...m, statut, ...(stock_apres !== undefined ? { stock_apres } : {}) });
   }
   const compte = (k) => lignes.filter((l) => l.statut === k).length;
   return {
-    feuilles: data.feuilles, ignorees: data.ignorees, prets_non_importes: data.prets_non_importes, anomalies: data.anomalies,
+    mode: data.mode ?? 'general', feuilles: data.feuilles, ignorees: data.ignorees, prets_non_importes: data.prets_non_importes, anomalies: data.anomalies,
     prestataires, odoo, mouvements: lignes.slice(0, 500), mouvements_total: lignes.length,
-    resume: { a_importer: compte('ok'), deja_importes: compte('deja_importe'), doublons_fichier: compte('doublon_fichier'), prestataire_inconnu: compte('prestataire_inconnu'), anomalies: data.anomalies.length,
+    resume: { a_importer: compte('ok'), deja_importes: compte('deja_importe'), doublons_fichier: compte('doublon_fichier'), prestataire_inconnu: compte('prestataire_inconnu'), stock_insuffisant: compte('stock_insuffisant'), anomalies: data.anomalies.length,
       prestataires_nouveaux: prestataires.filter((p) => p.nouveau).length },
   };
 }
 
 /** Import réel, au nom du super administrateur connecté ; tracé dans l'audit. */
-export async function importerClasseur(db, user, data) {
-  const rapport = await importer(db, data, user);
+export async function importerClasseur(db, user, data, service = null) {
+  const rapport = await importer(db, data, user, service);
   const resume = { prestataires: rapport.prestataires, stocks_initiaux: rapport.stocks_initiaux, odoo: rapport.odoo, importees: rapport.importees.length, doublons: rapport.doublons.length, rejetees: rapport.rejetees.length };
-  await db.run('INSERT INTO audit(ts,user_id,action,detail) VALUES (?,?,?,?)', new Date().toISOString(), user.id, 'IMPORT_EXCEL', JSON.stringify(resume));
+  await db.run('INSERT INTO audit(ts,user_id,action,detail) VALUES (?,?,?,?)', new Date().toISOString(), user.id, data.mode === 'implantations' ? 'IMPORT_IMPLANTATIONS' : 'IMPORT_EXCEL', JSON.stringify(resume));
   return { ...rapport, resume };
 }
