@@ -103,16 +103,35 @@ function render() {
   setLive(); showPage();
 }
 function renderLogin() {
-  $('#app').innerHTML = `<form class="login form" id="lf"><img class="login-logo logo-theme" src="/logo.png" alt="Côte d'Ivoire Cables" width="240" height="241"><h2>Gestion des stocks de poteaux</h2>
-    <label>E-mail</label><input name="email" type="email" required autocomplete="username">
-    <label>Mot de passe</label><input name="mot_de_passe" type="password" required autocomplete="current-password">
-    <p class="err" id="le" role="alert"></p><button class="pri" style="width:100%;margin-top:8px">Se connecter</button></form>`;
+  document.body.classList.remove('mobile');
+  $('#app').innerHTML = `<main class="cx"><form class="cx-form" id="lf">
+    <img class="cx-logo" src="/logo-symbole.png" alt="Côte d'Ivoire Cables" width="84" height="84">
+    <h1 class="cx-titre">Connexion</h1>
+    <p class="cx-sous">Gestion des stocks de poteaux</p>
+    <div class="cx-champ"><label class="cx-lib" for="cx-email">Adresse e-mail</label>
+      <span class="cx-badge" aria-hidden="true">${ico('user')}</span>
+      <input id="cx-email" name="email" type="email" required placeholder="Adresse e-mail" autocomplete="username" autocapitalize="off" spellcheck="false"></div>
+    <div class="cx-champ"><label class="cx-lib" for="cx-mdp">Mot de passe</label>
+      <input id="cx-mdp" name="mot_de_passe" type="password" required placeholder="Mot de passe" autocomplete="current-password">
+      <button type="button" class="cx-badge" id="cx-voir" aria-label="Afficher le mot de passe" aria-pressed="false">${ico('lock')}</button></div>
+    <p class="cx-err" id="le" role="alert"></p>
+    <button class="cx-go" id="cx-go" data-d="1">Se connecter</button></form></main>`;
   if (messageLogin) { $('#le').textContent = messageLogin; messageLogin = ''; }
+  // Le badge cadenas affiche / masque le mot de passe (utile sur téléphone).
+  $('#cx-voir').onclick = () => {
+    const champ = $('#cx-mdp'), visible = champ.type === 'password';
+    champ.type = visible ? 'text' : 'password';
+    $('#cx-voir').setAttribute('aria-pressed', String(visible));
+    $('#cx-voir').setAttribute('aria-label', visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+    $('#cx-voir').innerHTML = ico(visible ? 'eye' : 'lock');
+  };
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
+    const bouton = $('#cx-go'); bouton.disabled = true; $('#le').textContent = '';
     try { await api('/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); await boot(); }
-    catch (er) { $('#le').textContent = er.message; }
+    catch (er) { $('#le').textContent = er.message; bouton.disabled = false; $('#cx-mdp').select(); }
   };
+  if (!matchMedia('(pointer: coarse)').matches) $('#cx-email').focus(); // pas de clavier à l'écran qui surgit sur téléphone
 }
 
 // ---------- Aides UI ----------
