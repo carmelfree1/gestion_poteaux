@@ -12,9 +12,9 @@ async function demarre(trustProxy) {
   const app = createApp(db, { trustProxy, pushOptions: {} });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  const login = (ip, mdp = 'faux', proto) => fetch(base + '/api/login', {
+  const login = (ip, mdp = 'faux', proto, appareil) => fetch(base + '/api/login', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(ip ? { 'X-Forwarded-For': ip } : {}), ...(proto ? { 'X-Forwarded-Proto': proto } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(ip ? { 'X-Forwarded-For': ip } : {}), ...(proto ? { 'X-Forwarded-Proto': proto } : {}), ...(appareil ? { 'User-Agent': appareil } : {}) },
     body: JSON.stringify({ email: 'admin@local.test', mot_de_passe: mdp }),
   });
   return { db, app, base, login, fin: () => { app.server.closeAllConnections(); app.server.close(); } };
@@ -31,7 +31,8 @@ test('proxy de confiance : blocage et audit par vraie IP, cookie Secure en HTTPS
     assert.match(ok.headers.get('set-cookie'), /HttpOnly.*SameSite=Strict.*Secure/);
     const ips = (await db.all('SELECT DISTINCT ip FROM connexions')).map((r) => r.ip).sort();
     assert.deepEqual(ips, ['198.51.100.2', '203.0.113.7']);                    // l'audit garde la vraie adresse
-    const http = await login('198.51.100.9', 'motdepasse-admin');              // sans en-tête https : pas de Secure
+    // deuxième appareil (mobile) : le premier (ordinateur) reste connecté, un même compte tolère les deux à la fois
+    const http = await login('198.51.100.9', 'motdepasse-admin', undefined, 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)'); // sans en-tête https : pas de Secure
     assert.doesNotMatch(http.headers.get('set-cookie'), /Secure/);
   } finally { fin(); }
 });

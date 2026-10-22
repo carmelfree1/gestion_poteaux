@@ -10,6 +10,7 @@ import { baseVide, fermerBase, avecCle } from './helpers.js';
 after(fermerBase);
 const J = { 'Content-Type': 'application/json' };
 const sha = (t) => createHash('sha256').update(t).digest('hex');
+const UA_MOBILE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15';
 
 async function demarre() {
   const db = await baseVide();
@@ -18,8 +19,8 @@ async function demarre() {
   const app = createApp(db, { trustProxy: false, pushOptions: {} });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  const login = async (email, mdp) => {
-    const r = await fetch(base + '/api/login', { method: 'POST', headers: J, body: JSON.stringify({ email, mot_de_passe: mdp }) });
+  const login = async (email, mdp, appareil) => {
+    const r = await fetch(base + '/api/login', { method: 'POST', headers: { ...J, ...(appareil ? { 'User-Agent': appareil } : {}) }, body: JSON.stringify({ email, mot_de_passe: mdp }) });
     const brut = (r.headers.get('set-cookie') || '').split(';')[0];
     return { status: r.status, cookie: brut, jeton: brut.replace('sid=', '') };
   };
@@ -58,6 +59,7 @@ test('jeton de session : seule son empreinte SHA-256 est en base ; connexion ave
     assert.equal(lignes[0].token, sha(l.jeton));
     assert.equal((await api(l.cookie)('/stocks')).status, 200);               // et la session fonctionne
     assert.match((await db.get("SELECT pass_hash FROM users WHERE role='admin'")).pass_hash, /^scrypt\$32768\$/); // hachage durci
+    await api(l.cookie)('/logout', 'POST');                                    // se déconnecter avant de se reconnecter sur le même type d'appareil
     assert.equal((await login('admin@local.test', 'Admin-Mdp-12345')).status, 200);
   } finally { fin(); }
 });
@@ -90,7 +92,8 @@ test('mot de passe changé par le super admin : les sessions ouvertes du compte 
 test('changer SON mot de passe : ancien exigé, essais limités, autres appareils déconnectés', async () => {
   const { db, login, api, fin } = await demarre();
   try {
-    const a = await login('admin@local.test', 'Admin-Mdp-12345'), b = await login('admin@local.test', 'Admin-Mdp-12345');
+    // « b » simule un second appareil D'UN AUTRE TYPE (mobile) : un même compte ne tolère qu'un ordinateur ET qu'un mobile à la fois.
+    const a = await login('admin@local.test', 'Admin-Mdp-12345'), b = await login('admin@local.test', 'Admin-Mdp-12345', UA_MOBILE);
     const A = api(a.cookie), B = api(b.cookie);
     assert.equal((await A('/me/mot-de-passe', 'POST', { actuel: 'faux', nouveau: 'Tout-Nouveau-1234' })).status, 403);
     assert.equal((await A('/me/mot-de-passe', 'POST', { actuel: 'Admin-Mdp-12345', nouveau: 'court' })).status, 400);
@@ -99,10 +102,13 @@ test('changer SON mot de passe : ancien exigé, essais limités, autres appareil
     assert.equal((await A('/stocks')).status, 200);                           // la session qui change le mot de passe reste ouverte
     assert.equal((await B('/stocks')).status, 401);                           // l'autre appareil est déconnecté
     assert.equal((await login('admin@local.test', 'Admin-Mdp-12345')).status, 401);
-    assert.equal((await login('admin@local.test', 'Tout-Nouveau-1234')).status, 200);
+    // le mobile est libre à nouveau (B déconnecté) ; l'ordinateur (A) reste occupé pendant tout le test
+    const reconnexionMobile = await login('admin@local.test', 'Tout-Nouveau-1234', UA_MOBILE);
+    assert.equal(reconnexionMobile.status, 200);
+    await api(reconnexionMobile.cookie)('/logout', 'POST');
     const actions = (await db.all('SELECT action FROM audit')).map((x) => x.action);
     assert.ok(actions.includes('MOT_DE_PASSE_ECHEC') && actions.includes('MOT_DE_PASSE_CHANGE'));
-    const c = await login('admin@local.test', 'Tout-Nouveau-1234'); const C = api(c.cookie);
+    const c = await login('admin@local.test', 'Tout-Nouveau-1234', UA_MOBILE); const C = api(c.cookie);
     for (let i = 0; i < 5; i++) await C('/me/mot-de-passe', 'POST', { actuel: 'faux', nouveau: 'Encore-Un-Autre-12' });
     assert.equal((await C('/me/mot-de-passe', 'POST', { actuel: 'Tout-Nouveau-1234', nouveau: 'Encore-Un-Autre-12' })).status, 429); // session volée : pas de devinette illimitée
     assert.equal((await fetch(fin.base ?? 'http://x').catch(() => ({ status: 0 }))).status, 0);
@@ -183,6 +189,36 @@ test('notifications : adresses ambiguës refusées (contrôle et envoi doivent l
     for (const endpoint of ['https://fcm.googleapis.com\\@evil.example/x', 'https://u:p@fcm.googleapis.com/x', 'https://fcm.googleapis.com/x y', 'https://evil.example/fcm.googleapis.com'])
       assert.equal((await A('/push/abonner', 'POST', { subscription: { endpoint, keys: { p256dh: 'a', auth: 'b' } } })).status, 400, endpoint);
     assert.equal((await A('/push/abonner', 'POST', { subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc:def', keys: { p256dh: 'a', auth: 'b' } } })).status, 200);
+  } finally { fin(); }
+});
+
+test('connexions simultanées : un ordinateur ET un mobile tolérés, jamais deux appareils du même type', async () => {
+  const { db, login, api, fin } = await demarre();
+  try {
+    const pc1 = await login('admin@local.test', 'Admin-Mdp-12345');
+    assert.equal(pc1.status, 200);
+    // un deuxième ordinateur pendant que le premier est toujours connecté : refusé
+    const pc2 = await login('admin@local.test', 'Admin-Mdp-12345');
+    assert.equal(pc2.status, 409);
+    assert.equal(pc2.cookie, '');
+    const bloc = await db.get("SELECT * FROM connexions WHERE evenement='BLOQUE' AND email='admin@local.test' ORDER BY id DESC LIMIT 1");
+    assert.match(bloc.detail, /déjà connecté sur un ordinateur/);
+    // le premier ordinateur reste utilisable
+    assert.equal((await api(pc1.cookie)('/stocks')).status, 200);
+    // un mobile en plus de l'ordinateur : toléré
+    const mobile = await login('admin@local.test', 'Admin-Mdp-12345', UA_MOBILE);
+    assert.equal(mobile.status, 200);
+    assert.equal((await api(mobile.cookie)('/stocks')).status, 200);
+    assert.equal((await api(pc1.cookie)('/stocks')).status, 200);             // toujours actif
+    // un second mobile : refusé lui aussi
+    const mobile2 = await login('admin@local.test', 'Admin-Mdp-12345', UA_MOBILE);
+    assert.equal(mobile2.status, 409);
+    // après déconnexion de l'ordinateur, un nouvel ordinateur peut se connecter
+    await api(pc1.cookie)('/logout', 'POST');
+    const pc3 = await login('admin@local.test', 'Admin-Mdp-12345');
+    assert.equal(pc3.status, 200);
+    // un compte différent n'est jamais concerné par les sessions de l'admin
+    assert.equal((await login('super@local.test', 'Super-Mdp-12345')).status, 200);
   } finally { fin(); }
 });
 

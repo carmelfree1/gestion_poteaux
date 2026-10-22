@@ -94,5 +94,12 @@ export function createPush(db, opts = {}) {
 
   const envois = (limit = 100) => db.all('SELECT e.*, s.appareil, u.nom user_nom FROM envois_push e LEFT JOIN push_subscriptions s ON s.id=e.subscription_id LEFT JOIN users u ON u.id=s.user_id ORDER BY e.id DESC LIMIT ?', limit);
 
-  return { configured, publicKey: configured ? publicKey : null, hostAllowed, abonner, desabonner, appareils, envoyerAlerte, tester, envois };
+  // Alerte ciblée (ex. tentative de connexion suspecte) -> tous les appareils abonnés de CE compte, sans condition sur son réglage « alertes ».
+  async function avertir(userId, payload) {
+    if (!configured) return;
+    const subs = await db.all('SELECT s.*, u.son FROM push_subscriptions s JOIN users u ON u.id=s.user_id WHERE s.user_id=?', userId);
+    await Promise.all(subs.map((s) => envoyerUn(s, { ...payload, silencieux: !s.son }, null)));
+  }
+
+  return { configured, publicKey: configured ? publicKey : null, hostAllowed, abonner, desabonner, appareils, envoyerAlerte, tester, envois, avertir };
 }

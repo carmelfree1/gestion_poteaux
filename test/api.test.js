@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { baseVide, fermerBase, avecCle } from './helpers.js';
 
 after(fermerBase);
+const UA_MOBILE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15';
 
 async function demarre() {
   const db = await baseVide();
@@ -14,8 +15,8 @@ async function demarre() {
   const { server } = createApp(db);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const login = async (email, mdp) => {
-    const r = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, mot_de_passe: mdp }) });
+  const login = async (email, mdp, appareil) => {
+    const r = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(appareil ? { 'User-Agent': appareil } : {}) }, body: JSON.stringify({ email, mot_de_passe: mdp }) });
     return { status: r.status, cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
   };
   const call = (cookie) => async (path, method = 'GET', body) => {
@@ -31,7 +32,8 @@ test('API : authentification, permissions serveur, données importées, temps r�
     assert.equal((await login('admin@local.test', 'faux')).status, 401);
     const nonCo = await fetch(base + '/api/dashboard'); assert.equal(nonCo.status, 401);
 
-    const admin = call((await login('admin@local.test', 'motdepasse-admin')).cookie);
+    const adminLogin = await login('admin@local.test', 'motdepasse-admin');
+    const admin = call(adminLogin.cookie);
     const agent = admin, odoo = admin;
 
     // Données importées depuis l'Excel
@@ -60,8 +62,8 @@ test('API : authentification, permissions serveur, données importées, temps r�
     const r = (await odoo('/odoo', 'POST', { valeur: 110, date_releve: '2026-10-20', motif: 'contrôle' })).data;
     assert.equal(r.ancienne_valeur, 120); assert.equal(r.ecart, -10); assert.equal(r.disponible, 110);
 
-    // Contenu de type incorrect refusé (protection CSRF)
-    const bad = await fetch(base + '/api/implantations', { method: 'POST', headers: { cookie: (await login('admin@local.test', 'motdepasse-admin')).cookie, 'Content-Type': 'text/plain' }, body: '{}' });
+    // Contenu de type incorrect refusé (protection CSRF) : on réutilise la session déjà ouverte, sans se reconnecter
+    const bad = await fetch(base + '/api/implantations', { method: 'POST', headers: { cookie: adminLogin.cookie, 'Content-Type': 'text/plain' }, body: '{}' });
     assert.equal(bad.status, 415);
 
     // Super administrateur : audit des connexions
@@ -93,8 +95,8 @@ test('API : authentification, permissions serveur, données importées, temps r�
 test('API : un client SSE connecté reçoit le changement et l\'alerte', async () => {
   const { server, login, call, base } = await demarre();
   try {
-    const cookie = (await login('admin@local.test', 'motdepasse-admin')).cookie;
-    const agent = call((await login('admin@local.test', 'motdepasse-admin')).cookie);
+    const cookie = (await login('admin@local.test', 'motdepasse-admin')).cookie; // ordinateur
+    const agent = call((await login('admin@local.test', 'motdepasse-admin', UA_MOBILE)).cookie); // mobile : deuxième appareil toléré
     const ctrl = new AbortController();
     const res = await fetch(base + '/api/events', { headers: { cookie }, signal: ctrl.signal });
     const dec = new TextDecoder(); let flux = ''; const lecteur = res.body.getReader();

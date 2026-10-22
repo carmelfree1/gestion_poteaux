@@ -17,6 +17,8 @@ const PUBLIC = join(ROOT, 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
 const hashToken = (t) => createHash('sha256').update(String(t)).digest('hex');
 const SESSION_MS = Number(env('SESSION_HOURS', 12)) * 3600 * 1000;
+// Un même compte tolère au plus UN ordinateur ET UN mobile connectés en même temps (jamais deux appareils du même type).
+const typeAppareil = (ua) => (/Mobi|Android|iPhone|iPad|iPod/i.test(ua || '') ? 'mobile' : 'ordinateur');
 // Écritures de stock : la clé d'idempotence est OBLIGATOIRE (un double envoi - double clic, coupure réseau puis nouvel essai - ne doit jamais créer deux opérations).
 // 8 à 100 caractères : une clé trop courte pourrait être réutilisée par erreur et faire ignorer une vraie opération.
 const CLE_REQUISE = [/^\/api\/(ravitaillements|implantations|transferts|prets|regularisations|odoo|demandes)$/, /^\/api\/prets\/\d+\/retour$/, /^\/api\/operations\/\d+$/, /^\/api\/demandes\/\d+\/attribuer$/];
@@ -52,6 +54,10 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     for (const c of [...clients]) {
       if ((token && c.user.token === token) || (userId && c.user.id === userId && c.user.token !== sauf)) { try { c.res.end(); } catch {} clients.delete(c); }
     }
+  };
+  // Évènement temps réel destiné à UN SEUL compte (ex. alerte de sécurité), quel que soit son réglage « alertes » (toujours affiché).
+  const notifyUser = (userId, evt) => {
+    for (const c of clients) if (c.user.id === userId) { try { c.res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.data ?? {})}\n\n`); } catch {} }
   };
   const svc = createService(db, { notify, onAlert: (a) => push.envoyerAlerte(a), onSessionsFermees: (userId, sauf) => fermerFlux({ userId, sauf }), modificateur });
   // Derriere un tunnel / reverse proxy HTTPS : n'activer TRUST_PROXY=1 que si le serveur n'est joignable QUE par ce proxy
@@ -147,10 +153,23 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
         throw new AppError('IDENTIFIANTS', 'E-mail ou mot de passe incorrect.', 401);
       }
       tentatives.delete(ip); tentativesCompte.delete(email);
+      // Un même compte tolère au plus UN ordinateur ET UN mobile connectés en même temps : jamais deux appareils du même type.
+      // Les sessions inactives depuis plus longtemps que le délai d'inactivité ne comptent pas (abandonnées, pas encore nettoyées).
+      const type = typeAppareil(appareil), t0 = Date.now();
+      const enCours = await db.all('SELECT type_appareil, activite FROM sessions WHERE user_id=? AND expires>?', u.id, t0);
+      const conflit = enCours.some((s) => (s.type_appareil || 'ordinateur') === type && (s.activite == null || t0 - Number(s.activite) <= inactiviteMs));
+      if (conflit) {
+        const libelle = type === 'mobile' ? 'mobile' : 'ordinateur';
+        await svc.logConnexion('BLOQUE', { email, user_id: u.id, ip, appareil, detail: `connexion refusée : déjà connecté sur un ${libelle}` });
+        const message = `Quelqu'un a tenté de se connecter à votre compte depuis un ${libelle} alors que vous êtes déjà connecté sur un appareil de ce type. Si ce n'était pas vous, changez votre mot de passe.`;
+        notifyUser(u.id, { type: 'securite', data: { message } });
+        push.avertir(u.id, { titre: 'Tentative de connexion', corps: message, url: '/?p=parametres', tag: 'securite-connexion', topic: 'securite' }).catch(() => {});
+        throw new AppError('SESSION_SIMULTANEE', `Vous êtes déjà connecté sur un ${libelle}. Un seul ordinateur et un seul mobile peuvent être connectés en même temps sur ce compte.`, 409);
+      }
       await svc.logConnexion('CONNEXION', { email, user_id: u.id, ip, appareil });
       if (doitEtreRehache(u.pass_hash)) await db.run('UPDATE users SET pass_hash=? WHERE id=?', await hacher(mdp), u.id); // ancien format : durci à la connexion
       const token = randomBytes(32).toString('base64url');
-      await db.run('INSERT INTO sessions(token,user_id,expires,activite) VALUES (?,?,?,?)', hashToken(token), u.id, Date.now() + SESSION_MS, Date.now());
+      await db.run('INSERT INTO sessions(token,user_id,expires,activite,type_appareil) VALUES (?,?,?,?,?)', hashToken(token), u.id, Date.now() + SESSION_MS, Date.now(), type);
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookieSession(req, token, SESSION_MS / 1000) });
     }
     const compter = path !== '/api/events' && path !== '/api/sante' && (m !== 'GET' || req.headers['x-auto'] !== '1');

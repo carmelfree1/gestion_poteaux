@@ -50,6 +50,10 @@ function connectEvents() {
     const a = JSON.parse(e.data); toast('🚨 ' + a.message, true); beep();
     if ('Notification' in window && Notification.permission === 'granted') new Notification('Stock critique – ' + a.nom, { body: a.message, silent: !sonOn });
   });
+  es.addEventListener('securite', (e) => {
+    const a = JSON.parse(e.data); toast('🔒 ' + a.message, true); beep();
+    if ('Notification' in window && Notification.permission === 'granted') new Notification('Tentative de connexion', { body: a.message, silent: !sonOn });
+  });
 }
 const setLive = () => { mobile?.live(live); const l = $('.live'); if (l) { l.className = 'live' + (live ? '' : ' off'); l.innerHTML = `<i></i>${live ? 'Synchronisé en direct' : 'Hors ligne – reconnexion…'}`; } };
 let timer;
