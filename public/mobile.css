@@ -193,3 +193,41 @@ label.m-bouton{cursor:pointer}
 
 /* Tableau de bord mobile : indicateurs cliquables ouvrant l'historique déjà filtré. */
 .m-faits .m-fait-b{flex:none;min-width:104px;padding:10px 12px;border:1px solid var(--bord);border-left:4px solid var(--pri);border-radius:14px;background:var(--card);box-shadow:var(--ombre);color:inherit;text-align:left;scroll-snap-align:start}
+
+/* Tableau de bord mobile aligné sur l'ordinateur : grille de chiffres, cartes regroupant les sections, anneau des états, carte sombre des prêts. */
+.m-kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
+.m-kpi{display:flex;flex-direction:column;min-height:112px;padding:14px;border:1px solid var(--bord);border-radius:var(--rayon);background:var(--card);box-shadow:var(--ombre)}
+.m-kpi-i{display:inline-grid;place-items:center;width:30px;height:30px;margin-bottom:auto;border-radius:9px;background:color-mix(in srgb,var(--pri) 13%,transparent);color:var(--pri)}
+.m-kpi .i{width:16px;height:16px}
+.m-kpi b{margin-top:10px;font:700 30px/1 var(--titre);font-variant-numeric:tabular-nums}
+.m-kpi span{margin-top:2px;font-size:12px;color:var(--mut)}
+.m-kpi small{display:block;margin-top:2px;font-size:11px;color:var(--mut)}
+.m-kpi.pri{background:var(--pri);border-color:transparent;color:var(--on-pri)}
+.m-kpi.pri span,.m-kpi.pri small{color:color-mix(in srgb,var(--on-pri) 80%,transparent)}
+.m-kpi.pri .m-kpi-i{background:color-mix(in srgb,var(--on-pri) 22%,transparent);color:var(--on-pri)}
+.m-kpi.alerte b{color:var(--bad)}
+
+.m-carte{margin:0 0 16px;padding:16px;border:1px solid var(--bord);border-radius:var(--rayon);background:var(--card);box-shadow:var(--ombre)}
+.m-carte .m-liste,.m-carte .m-ops{margin-top:4px}
+.m-carte.sombre{border-color:transparent;background:linear-gradient(160deg,#0B171E 0%,#0B2C42 62%,#0B3F63 100%);color:#fff}
+.m-carte.sombre .m-h,.m-carte.sombre .i{color:#fff}
+.m-carte.sombre .m-chiffre{display:block;margin:2px 0 4px;font:700 46px/1 var(--titre)}
+.m-carte.sombre p{margin:0;color:rgba(255,255,255,.78)}
+
+.m-liste-al{list-style:none;margin:0 0 14px;padding:0}
+.m-liste-al li{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--bord);font-size:15px}
+.m-liste-al li:last-child{border-bottom:0}
+.m-liste-al b{flex:1}
+.m-liste-al span{color:var(--mut);font-size:13px}
+.m-pt{width:9px;height:9px;flex:none;border-radius:50%;background:var(--c,var(--bad))}
+
+.m-anneau{position:relative;display:grid;place-items:center;width:150px;aspect-ratio:1;margin:4px auto 16px;border-radius:50%;background:conic-gradient(var(--ok) 0 var(--a),var(--warn) var(--a) var(--b),var(--bad) var(--b) 100%)}
+.m-anneau::after{content:"";position:absolute;inset:20px;border-radius:50%;background:var(--card)}
+.m-anneau>div{position:relative;z-index:1;text-align:center;line-height:1.1}
+.m-anneau b{display:block;font:700 32px/1 var(--titre)}
+.m-anneau small{font-size:15px;color:var(--mut)}
+.m-anneau span{font-size:12px;color:var(--mut)}
+.m-legende{list-style:none;margin:0;padding:0}
+.m-legende li{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:14px}
+.m-legende i{width:10px;height:10px;border-radius:50%;background:var(--c)}
+.m-legende b{margin-left:auto}

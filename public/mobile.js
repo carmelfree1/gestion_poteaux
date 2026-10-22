@@ -22,6 +22,15 @@ function jauge(stock, seuils, max) {
 }
 const echelleMax = (stocks, seuils) => Math.max(seuils.vigilance * 1.6, ...stocks.map((s) => s.stock), 1);
 const vide = (msg, icone = 'info') => `<p class="m-vide">${ico(icone)}<span>${msg}</span></p>`;
+// Anneau des états (donut) : même composant que sur ordinateur, adapté en carte mobile.
+function anneauMobile(stocks) {
+  const n = stocks.length, c = (e) => stocks.filter((s) => s.etat === e).length;
+  const ok = c('CONFORME'), vig = c('VIGILANCE'), crit = n - ok - vig;
+  const a = n ? ok / n * 100 : 0, b = n ? (ok + vig) / n * 100 : 0;
+  return `<h2 class="m-h" style="margin-top:0">${ico('layers')}États des stocks</h2>
+    <div class="m-anneau" role="img" aria-label="${ok} prestataire(s) conforme(s) sur ${n}, ${vig} en vigilance, ${crit} critique(s)" style="--a:${a}%;--b:${b}%"><div><b>${ok}<small>/${n}</small></b><span>conformes</span></div></div>
+    <ul class="m-legende"><li class="etat-CONFORME"><i></i>Conforme<b>${ok}</b></li><li class="etat-VIGILANCE"><i></i>Vigilance<b>${vig}</b></li><li class="etat-CRITIQUE"><i></i>Critique<b>${crit}</b></li></ul>`;
+}
 // Une modification (bouton « Modifier ») annule l'ancien enregistrement par contrepassation puis crée le nouveau (journal immuable). Vu en brut, la
 // contrepassation ressemble à un ajout (« +50 ») et peut laisser croire que l'ancien enregistrement est « complété » au lieu d'être remplacé : on
 // l'affiche en retrait avec un libellé explicite. `ops`, quand fourni (page Historique), permet de retrouver l'ancienne valeur et la correction liée.
@@ -239,23 +248,43 @@ const COMPTE_STOCK = (st, id) => st.find((s) => String(s.id) === String(id));
 const VUES = {
   async accueil() {
     const d = await C.api('/dashboard'), o = d.odoo, max = echelleMax(d.stocks, d.seuils), ind = d.indicateurs;
+    const critiques = d.stocks.filter((s) => s.etat === 'CRITIQUE' || s.etat === 'ANOMALIE');
     const faits = [['Aujourd\'hui', ind.aujourdhui, { date: C.today(), type: 'IMPLANTATION' }], ['Semaine', ind.semaine, null], ['Mois', ind.mois, null],
       ['Attribués', ind.attribue_total, { type: 'ATTRIBUTION' }], ['Prêts en cours', ind.prets_en_cours, null], ['À restituer', ind.reste_a_restituer, null]];
+    const kpi = (cls, icone, titre, valeur, pied) => `<div class="m-kpi ${cls}"><span class="m-kpi-i">${ico(icone)}</span><b>${valeur}</b><span>${titre}</span>${pied ? `<small>${pied}</small>` : ''}</div>`;
     return {
       titre: 'Accueil',
-      html: `<section class="m-hero"><span class="m-hero-l">Stock total</span><b class="m-hero-n ${d.total.valeur == null ? 'absent' : ''}">${d.total.valeur ?? '—'}</b>
-          <div class="m-hero-d"><span>${ico('database')}Odoo <b>${o ? o.disponible : '—'}</b></span><span>${ico('building')}Prestataires <b>${d.terrain.total}</b></span></div>
-          ${d.total.valeur == null ? `<p class="m-note">${esc(d.total.avertissement || '')}</p>` : ''}</section>
-        ${d.terrain.critiques ? `<button class="m-bandeau" data-go="stocks">${ico('alert')}<span>${d.terrain.critiques} prestataire${d.terrain.critiques > 1 ? 's' : ''} en stock critique</span>${ico('chevron-right')}</button>` : ''}
-        <h2 class="m-h">${ico('gauge')}Stock par prestataire</h2>
-        <ul class="m-liste">${d.stocks.map((s) => `<li><button class="m-ligne etat-${s.etat}" data-presta="${s.id}"><span class="m-nom">${esc(s.nom)}</span><b class="m-val">${s.stock}</b>${jauge(s.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[s.etat]}</span></button></li>`).join('')}</ul>
-        <p class="m-note">Repères : critique jusqu'à ${d.seuils.critique}, vigilance jusqu'à ${d.seuils.vigilance}.</p>
+      html: `<div class="m-kpis">
+          ${kpi('pri', 'layers', 'Stock total', d.total.valeur ?? '—', d.total.valeur == null ? 'À additionner' : 'Odoo + prestataires')}
+          ${kpi('', 'database', 'Stock Odoo', o ? o.disponible : '—', o ? `Au ${esc(o.date_releve)}` : 'Non renseigné')}
+          ${kpi('', 'building', 'Prestataires', d.terrain.total, `${d.stocks.length} suivis`)}
+          ${kpi(critiques.length ? 'alerte' : '', 'alert', 'Critiques', d.terrain.critiques, critiques.length ? 'À ravitailler' : 'Tout conforme')}
+        </div>
+        ${d.total.avertissement ? `<p class="m-note">${esc(d.total.avertissement)}</p>` : ''}
+
+        <section class="m-carte"><h2 class="m-h" style="margin-top:0">${ico('bell')}Alertes de stock</h2>
+          ${critiques.length ? `<ul class="m-liste-al">${critiques.slice(0, 5).map((s) => `<li class="etat-${s.etat}"><span class="m-pt"></span><b>${esc(s.nom)}</b><span>${s.stock} restant${s.stock > 1 ? 's' : ''}</span></li>`).join('')}</ul>
+            <button class="m-bouton pri grand" data-form="ravitaillement">${ico('truck')}Planifier un ravitaillement</button>`
+            : `<p class="m-note">${ico('check')} Tous les prestataires sont au-dessus du seuil de ${d.seuils.critique} poteaux.</p>`}</section>
+
+        <section class="m-carte"><h2 class="m-h" style="margin-top:0">${ico('gauge')}Stock par prestataire</h2>
+          <ul class="m-liste">${d.stocks.map((s) => `<li><button class="m-ligne etat-${s.etat}" data-presta="${s.id}"><span class="m-nom">${esc(s.nom)}</span><b class="m-val">${s.stock}</b>${jauge(s.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[s.etat]}</span></button></li>`).join('')}</ul>
+          <p class="m-note">Repères : critique jusqu'à ${d.seuils.critique}, vigilance jusqu'à ${d.seuils.vigilance}.</p></section>
+
+        <section class="m-carte">${anneauMobile(d.stocks)}</section>
+
+        ${ind.prets_en_cours || ind.reste_a_restituer ? `<section class="m-carte sombre" data-ouvrir="prets"><h2 class="m-h" style="margin-top:0">${ico('undo')}Prêts en cours</h2>
+          <b class="m-chiffre">${ind.prets_en_cours}</b><p>${ind.reste_a_restituer} poteau${ind.reste_a_restituer > 1 ? 'x' : ''} à restituer</p></section>` : ''}
+
+        <h2 class="m-h">${ico('calendar')}Activité</h2>
         <div class="m-faits">${faits.map(([l, v, filtre]) => filtre ? `<button type="button" class="m-fait-b" data-hist='${JSON.stringify(filtre)}'><b>${v}</b><span>${l}</span></button>` : `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
-        <h2 class="m-h">${ico('history')}Dernières opérations</h2>
-        <ul class="m-ops">${d.dernieres.slice(0, 6).map(ligneOp).join('') || ''}</ul>${d.dernieres.length ? '' : vide('Aucune opération pour l\'instant.')}`,
+
+        <section class="m-carte"><h2 class="m-h" style="margin-top:0">${ico('history')}Dernières opérations</h2>
+          <ul class="m-ops">${d.dernieres.slice(0, 6).map(ligneOp).join('') || ''}</ul>${d.dernieres.length ? '' : vide('Aucune opération pour l\'instant.')}</section>`,
       lier(z) {
         z.querySelectorAll('[data-presta]').forEach((b) => (b.onclick = () => ouvrir('prestataire', { id: b.dataset.presta })));
-        z.querySelector('[data-go]')?.addEventListener('click', () => aller('stocks'));
+        z.querySelectorAll('[data-ouvrir]').forEach((b) => (b.onclick = () => ouvrir(b.dataset.ouvrir)));
+        z.querySelectorAll('[data-form]').forEach((b) => (b.onclick = () => ouvrir('form', { type: b.dataset.form })));
         z.querySelectorAll('[data-hist]').forEach((b) => (b.onclick = () => ouvrir('historique', JSON.parse(b.dataset.hist))));
       },
     };
