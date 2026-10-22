@@ -185,3 +185,6 @@ label.m-bouton{cursor:pointer}
 /* Historique : ligne d'annulation technique (contrepassation créée par une modification), affichée en retrait. */
 .m-op.technique{opacity:.6}
 .m-op.technique .m-op-i{background:transparent}
+
+/* Ajustement rapide du stock (+ / -) depuis la fiche d'un prestataire. */
+.m-ajuste{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}

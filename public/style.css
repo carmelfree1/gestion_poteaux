@@ -363,3 +363,9 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 /* Historique : ligne d'annulation technique (contrepassation créée par une modification) affichée en retrait, pour ne pas la lire comme un vrai mouvement. */
 .shell td .att{color:var(--mut);font-style:italic}
 .shell td .att small{color:var(--mut)}
+
+/* Ajustement rapide du stock (page Stocks prestataires) : deux petits boutons ronds + / - par ligne. */
+.shell td .rond{width:30px;height:30px;border:1px solid var(--bord)}
+.shell td .rond[data-sens="1"]{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--bord))}
+.shell td .rond[data-sens="-1"]{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--bord))}
+.shell td .rond .i{width:16px;height:16px}

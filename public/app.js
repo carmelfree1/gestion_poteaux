@@ -323,11 +323,17 @@ const PAGES_DASHBOARD = async () => {
 const PAGES = {
   async dashboard() { return PAGES_DASHBOARD(); },
 
-  async stocks() {
-    const s = await api('/stocks');
-    return table(['Prestataire', 'Stock disponible', 'État', 'Dernier ravitaillement'],
-      s.map((x) => [`<b>${esc(x.nom)}</b>`, x.stock, tagEtat(x.etat), esc(x.dernier_ravitaillement || '—')]))
+  async stocks(el) {
+    const s = await api('/stocks'), peutAjuster = me.droits.includes('regul_terrain');
+    el.innerHTML = table(['Prestataire', 'Stock disponible', 'État', 'Dernier ravitaillement', ...(peutAjuster ? ['Ajuster'] : [])],
+      s.map((x) => [`<b>${esc(x.nom)}</b>`, x.stock, tagEtat(x.etat), esc(x.dernier_ravitaillement || '—'),
+        ...(peutAjuster ? [`<button class="rond" data-ajuste="${x.id}" data-sens="1" title="Ajouter des poteaux à ${esc(x.nom)}" aria-label="Ajouter des poteaux à ${esc(x.nom)}">${ico('plus')}</button> <button class="rond" data-ajuste="${x.id}" data-sens="-1" title="Retirer des poteaux à ${esc(x.nom)}" aria-label="Retirer des poteaux à ${esc(x.nom)}">${ico('minus')}</button>`] : [])]))
       + (me.droits.includes('admin') ? '<p><a href="/api/export/stocks.csv">Exporter en CSV</a></p>' : '');
+    if (!peutAjuster) return;
+    el.querySelectorAll('[data-ajuste]').forEach((b) => (b.onclick = () => {
+      const x = s.find((p) => String(p.id) === b.dataset.ajuste);
+      ajusterStock(x, Number(b.dataset.sens)).catch((er) => toast(er.message));
+    }));
   },
 
   async odoo(el) {
@@ -637,6 +643,33 @@ function bindCancel() {
     try { await api(`/operations/${b.dataset.c}/annuler`, { method: 'POST', body: { motif } }); toast('Opération annulée par contrepassation.'); } catch (er) { toast(er.message); }
   }));
   document.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => modifierOperation(opsVues.get(Number(b.dataset.m))).catch((er) => toast(er.message))));
+}
+
+// Fenêtre d'ajustement rapide du stock d'un prestataire (+ ou −) : une régularisation simple, avec motif obligatoire, tracée dans l'historique.
+function ajusterStock(presta, sens) {
+  return new Promise((resolve, reject) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dlg-mod';
+    dlg.innerHTML = `<form class="form" id="af"><h3>${sens > 0 ? 'Ajouter' : 'Retirer'} des poteaux · ${esc(presta.nom)}</h3>
+      <p class="live">Stock actuel : <b>${presta.stock}</b></p>
+      <label>Quantité ${sens > 0 ? 'à ajouter' : 'à retirer'}</label><input name="quantite" type="number" min="1" step="1" required autofocus>
+      <label>Motif (obligatoire)</label><input name="motif" required placeholder="Ex. inventaire physique, poteaux cassés…">
+      <p class="err" id="ae"></p>
+      <div class="filters"><button class="pri">${sens > 0 ? "Ajouter au stock" : "Retirer du stock"}</button><button type="button" id="ax">Annuler</button></div></form>`;
+    document.body.append(dlg); dlg.showModal();
+    const fermer = () => { dlg.close(); dlg.remove(); };
+    dlg.querySelector('#ax').onclick = () => { fermer(); resolve(); };
+    dlg.addEventListener('cancel', () => resolve());
+    dlg.querySelector('#af').onsubmit = async (e) => {
+      e.preventDefault(); dlg.querySelector('#ae').textContent = '';
+      const b = Object.fromEntries(new FormData(e.target)), q = Number(b.quantite);
+      if (!confirm(`${sens > 0 ? 'Ajouter' : 'Retirer'} ${q} poteau(x) ${sens > 0 ? 'à' : 'de'} ${presta.nom} ? Stock actuel : ${presta.stock}, nouveau stock : ${presta.stock + sens * q}.`)) return;
+      try {
+        await api('/regularisations', { method: 'POST', body: { cible: 'TERRAIN', prestataire_id: presta.id, delta: sens * q, motif: b.motif, cle: uuid() } });
+        toast(`Stock ${sens > 0 ? 'augmenté' : 'diminué'} de ${q} poteau(x).`); fermer(); showPage(true); resolve();
+      } catch (er) { dlg.querySelector('#ae').textContent = er.message; }
+    };
+  });
 }
 
 // Fenêtre de modification d'un enregistrement : l'original reste dans l'historique (annulé par contrepassation), la version corrigée est créée et tracée avec le motif.

@@ -74,6 +74,29 @@ function avertirDoublon(d, enregistrer) {
   });
 }
 
+// ---------- Ajustement rapide du stock (+ ou −) : une régularisation simple, motif obligatoire, tracée dans l'historique ----------
+function ajusterStock(presta, sens) {
+  return new Promise((resolve, reject) => {
+    feuille(`<h2>${sens > 0 ? 'Ajouter' : 'Retirer'} des poteaux</h2><p class="m-note">${esc(presta.nom)} · stock actuel : <b>${presta.stock}</b></p>
+      <div class="m-champ"><label for="m-aq">Quantité ${sens > 0 ? 'à ajouter' : 'à retirer'}</label><input id="m-aq" type="number" inputmode="numeric" min="1" step="1"></div>
+      <div class="m-champ"><label for="m-am">Motif (obligatoire)</label><input id="m-am" placeholder="Ex. inventaire physique, poteaux cassés…"></div>
+      <p class="m-err" id="m-aerr" role="alert"></p>
+      <div class="m-duo"><button class="m-bouton" id="m-anon">Annuler</button><button class="m-bouton pri" id="m-aoui">${sens > 0 ? 'Ajouter' : 'Retirer'}</button></div>`, (p, fermer) => {
+      p.querySelector('#m-anon').onclick = () => { fermer(); resolve(); };
+      p.querySelector('#m-aoui').onclick = async () => {
+        const q = parseInt(p.querySelector('#m-aq').value, 10), motif = p.querySelector('#m-am').value.trim();
+        if (!(q > 0)) { p.querySelector('#m-aerr').textContent = 'Saisissez une quantité supérieure à 0.'; vibrer([30, 40, 30]); return; }
+        if (!motif) { p.querySelector('#m-aerr').textContent = 'Le motif est obligatoire.'; vibrer([30, 40, 30]); return; }
+        const bt = p.querySelector('#m-aoui'); bt.disabled = true;
+        try {
+          await C.api('/regularisations', { method: 'POST', body: { cible: 'TERRAIN', prestataire_id: presta.id, delta: sens * q, motif, cle: C.uuid() } });
+          vibrer(40); C.toast(`Stock ${sens > 0 ? 'augmenté' : 'diminué'} de ${q} poteau(x).`); fermer(); afficher(true); resolve();
+        } catch (er) { bt.disabled = false; p.querySelector('#m-aerr').textContent = er.message; vibrer([30, 40, 30]); }
+      };
+    });
+  });
+}
+
 // ---------- Formulaire générique (plein écran) ----------
 function champ(f) {
   const id = `f-${f.nom}`;
@@ -220,11 +243,15 @@ const VUES = {
     return {
       titre: s.nom,
       html: `<section class="m-hero etat-${s.etat}"><span class="m-hero-l">${ico('building')}Stock disponible</span><b class="m-hero-n">${s.stock}</b>
-          ${jauge(s.stock, d.seuils, echelleMax(st, d.seuils))}<span class="m-etat etat-txt grand">${ETAT_TXT[s.etat]}</span></section>
+          ${jauge(s.stock, d.seuils, echelleMax(st, d.seuils))}<span class="m-etat etat-txt grand">${ETAT_TXT[s.etat]}</span>
+          ${droit('regul_terrain') ? `<div class="m-ajuste"><button class="m-bouton" data-ajuste="-1">${ico('minus')}Retirer</button><button class="m-bouton" data-ajuste="1">${ico('plus')}Ajouter</button></div>` : ''}</section>
         <div class="m-actions">${droit('implantation') ? `<button class="m-bouton pri" data-a="implantation">${ico('pin')}Implanter</button>` : ''}${droit('ravitaillement') ? `<button class="m-bouton" data-a="ravitaillement">${ico('truck')}Ravitailler</button>` : ''}${droit('transfert') ? `<button class="m-bouton" data-a="transfert">${ico('swap')}Transférer</button>` : ''}</div>
         <h2 class="m-h">${ico('history')}Mouvements récents</h2>
-        <ul class="m-ops">${h.map(ligneOp).join('')}</ul>${h.length ? '' : vide('Aucun mouvement.')}`,
-      lier: (z) => z.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => ouvrir('form', { type: b.dataset.a, presta: id }))),
+        <ul class="m-ops">${h.map((o) => ligneOp(o, h)).join('')}</ul>${h.length ? '' : vide('Aucun mouvement.')}`,
+      lier: (z) => {
+        z.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => ouvrir('form', { type: b.dataset.a, presta: id })));
+        z.querySelectorAll('[data-ajuste]').forEach((b) => (b.onclick = () => ajusterStock(s, Number(b.dataset.ajuste)).catch((er) => C.toast(er.message))));
+      },
     };
   },
 
