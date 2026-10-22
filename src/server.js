@@ -19,7 +19,7 @@ const hashToken = (t) => createHash('sha256').update(String(t)).digest('hex');
 const SESSION_MS = Number(env('SESSION_HOURS', 12)) * 3600 * 1000;
 // Écritures de stock : la clé d'idempotence est OBLIGATOIRE (un double envoi - double clic, coupure réseau puis nouvel essai - ne doit jamais créer deux opérations).
 // 8 à 100 caractères : une clé trop courte pourrait être réutilisée par erreur et faire ignorer une vraie opération.
-const CLE_REQUISE = [/^\/api\/(ravitaillements|implantations|transferts|prets|regularisations|odoo)$/, /^\/api\/prets\/\d+\/retour$/, /^\/api\/operations\/\d+$/];
+const CLE_REQUISE = [/^\/api\/(ravitaillements|implantations|transferts|prets|regularisations|odoo|demandes)$/, /^\/api\/prets\/\d+\/retour$/, /^\/api\/operations\/\d+$/, /^\/api\/demandes\/\d+\/attribuer$/];
 const CLE_VALIDE = /^[A-Za-z0-9_.:-]{8,100}$/;
 const INACTIVITE_MS = Number(env('SESSION_IDLE_MINUTES', 30)) * 60 * 1000; // déconnexion automatique après ce délai SANS activité de l'utilisateur
 
@@ -206,6 +206,8 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       if (path === '/api/prestataires' && m === 'GET') return send(res, 200, await db.all('SELECT * FROM prestataires ORDER BY nom'));
       if (path === '/api/historique') return send(res, 200, await svc.history(q));
       if (path === '/api/prets') return send(res, 200, await svc.listPrets());
+      if (path === '/api/demandes') return send(res, 200, await svc.listDemandes(q));
+      if (path === '/api/superviseurs') return send(res, 200, await svc.listSuperviseurs());
       if (path === '/api/alertes') return send(res, 200, await svc.listAlertes());
       if (path === '/api/odoo/refs') return send(res, 200, await svc.listRefs());
       if (path === '/api/verif') return send(res, 200, await svc.verifier());
@@ -237,6 +239,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       else if (path === '/api/implantations') r = await svc.implantation(user, b);
       else if (path === '/api/transferts') r = await svc.transfert(user, b);
       else if (path === '/api/prets') r = await svc.pret(user, b);
+      else if (path === '/api/demandes') r = await svc.demande(user, b);
       else if (path === '/api/regularisations') r = await svc.regularisation(user, b);
       else if (path === '/api/odoo') r = await svc.majOdoo(user, b);
       else if (path === '/api/utilisateurs') r = await svc.creerUtilisateur(user, b);
@@ -252,6 +255,8 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       } else {
         let mm;
         if ((mm = /^\/api\/prets\/(\d+)\/retour$/.exec(path))) r = await svc.retourPret(user, mm[1], b);
+        else if ((mm = /^\/api\/demandes\/(\d+)\/attribuer$/.exec(path))) r = await svc.attribuer(user, mm[1], b);
+        else if ((mm = /^\/api\/demandes\/(\d+)\/annuler$/.exec(path))) r = await svc.annulerDemande(user, mm[1], b.motif);
         else if ((mm = /^\/api\/operations\/(\d+)\/annuler$/.exec(path))) r = await svc.annuler(user, mm[1], b.motif);
         else if (m === 'PATCH' && (mm = /^\/api\/operations\/(\d+)$/.exec(path))) r = await svc.modifierOperation(user, mm[1], b);
         else if ((mm = /^\/api\/utilisateurs\/(\d+)\/revoquer$/.exec(path))) r = await svc.revoquerSessions(user, mm[1]);

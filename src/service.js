@@ -20,7 +20,7 @@ export const can = (user, perm) => !!user && Object.hasOwn(PERMS, user.role) && 
 
 const TYPE_PERM = {
   RAVITAILLEMENT: 'ravitaillement', IMPLANTATION: 'implantation', TRANSFERT: 'transfert',
-  PRET: 'pret', RETOUR_PRET: 'retour', REGUL_TERRAIN: 'regul_terrain', REGUL_ODOO: 'regul_odoo',
+  PRET: 'pret', RETOUR_PRET: 'retour', REGUL_TERRAIN: 'regul_terrain', REGUL_ODOO: 'regul_odoo', ATTRIBUTION: 'pret',
 };
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -115,15 +115,15 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     if (similaires.length) refuserDoublon(similaires.map((p) => ({ id: p.id, ref: p.ref, ts: p.ts, user_nom: p.user_nom })));
   }
 
-  async function applyOp({ type, cle, date, commentaire, doc, user, lignes, allowNegative = false, pret_id = null, op_origine = null, controle = null }, pending) {
+  async function applyOp({ type, cle, date, commentaire, doc, user, lignes, allowNegative = false, pret_id = null, op_origine = null, controle = null, demande_id = null }, pending) {
     if (cle) {
       const dup = await db.get('SELECT id FROM ops WHERE cle=?', cle);
       if (dup) return { op_id: dup.id, doublon: true };
     }
     if (controle) await controleDoublon(controle, type, date, lignes);
     const ref = await currentRef();
-    const opId = await db.insert(`INSERT INTO ops(cle,type,ts,date_op,user_id,commentaire,reference_doc,pret_id,op_origine,ref_odoo_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`, cle ?? null, type, now(), date, user?.id ?? null, commentaire ?? null, doc ?? null, pret_id, op_origine, ref?.id ?? null);
+    const opId = await db.insert(`INSERT INTO ops(cle,type,ts,date_op,user_id,commentaire,reference_doc,pret_id,op_origine,ref_odoo_id,demande_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`, cle ?? null, type, now(), date, user?.id ?? null, commentaire ?? null, doc ?? null, pret_id, op_origine, ref?.id ?? null, demande_id);
     const crit = (await seuils()).critique;
     for (const l of lignes) {
       let avant, nom, refId = null;
@@ -235,6 +235,80 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
       return r;
     });
   }
+  // ---------- Demandes et attributions de poteaux (superviseur -> prestataire, sans retour physique) ----------
+  // Une demande n'a AUCUN effet sur le stock. Seule une attribution validée en a un, via le journal ops/lignes existant (comme un ravitaillement).
+  // Une demande peut être satisfaite par plusieurs attributions partielles ; le lien et l'avancement (attribué / reste) sont toujours traçables.
+  async function demande(user, b) {
+    need(user, 'pret');
+    const q = qty(b.quantite, 'La quantité demandée'), date = dateOk(b.date), p = await prest(b.prestataire_id);
+    const superviseur = txt(b.superviseur?.trim(), 100, 'Le superviseur');
+    if (!superviseur) throw new AppError('DEMANDE', 'Le superviseur est obligatoire.');
+    const motif = txt(b.motif, 200, 'Le motif'), commentaire = txt(b.commentaire, 500, 'Le commentaire');
+    return run(async (pend) => {
+      // Une demande n'a aucun effet de stock : pas d'entrée dans le journal « ops », donc sa propre colonne « cle » porte l'idempotence.
+      if (b.cle) { const dup = await db.get('SELECT id, ref FROM demandes WHERE cle=?', b.cle); if (dup) return { doublon: true, demande_id: dup.id, ref: dup.ref }; }
+      const n = (await db.get("SELECT COUNT(*)+1 n FROM demandes")).n;
+      const ref = `DEM-${String(n).padStart(4, '0')}`;
+      const id = await db.insert(`INSERT INTO demandes(ref,cle,ts,date_demande,superviseur,prestataire_id,motif,commentaire,quantite_demandee,user_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`, ref, b.cle ?? null, now(), date, superviseur, p.id, motif, commentaire, q, user.id);
+      await audit(user, 'DEMANDE_CREEE', { id, ref, superviseur, prestataire: p.nom, quantite_demandee: q });
+      return { doublon: false, demande_id: id, ref };
+    });
+  }
+  async function attribuer(user, demandeId, b) {
+    need(user, 'pret');
+    const q = qty(b.quantite, 'La quantité attribuée'), date = dateOk(b.date), commentaire = txt(b.commentaire, 500, 'Le commentaire');
+    return run(async (pend) => {
+      if (b.cle && await db.get('SELECT 1 FROM ops WHERE cle=?', b.cle)) return applyOp({ cle: b.cle }, pend);
+      const id = idValide(demandeId);
+      const d = id ? await db.get('SELECT * FROM demandes WHERE id=? FOR UPDATE', id) : undefined;
+      if (!d) throw new AppError('DEMANDE', 'Demande introuvable.', 404);
+      if (d.statut === 'ANNULEE') throw new AppError('DEMANDE', 'Cette demande est annulée.', 409);
+      if (d.statut === 'EXECUTEE') throw new AppError('DEMANDE', 'Cette demande est déjà entièrement attribuée.', 409);
+      const reste = d.quantite_demandee - d.attribue;
+      if (q > reste) throw new AppError('ATTRIBUTION', `Quantité supérieure au reste à attribuer (${reste}).`, 409, { reste });
+      const annee = date.slice(0, 4);
+      const n = (await db.get("SELECT COUNT(*)+1 n FROM ops WHERE type='ATTRIBUTION' AND reference_doc LIKE ?", `ATT-${annee}-%`)).n;
+      const ref = `ATT-${annee}-${String(n).padStart(4, '0')}`;
+      const r = await applyOp({
+        type: 'ATTRIBUTION', cle: b.cle, date, user, commentaire, doc: ref, demande_id: d.id,
+        lignes: [{ scope: 'TERRAIN', prestataire_id: d.prestataire_id, delta: q }],
+      }, pend);
+      await db.run("UPDATE demandes SET attribue=attribue+?, statut=CASE WHEN attribue+?>=quantite_demandee THEN 'EXECUTEE' ELSE 'PARTIELLE' END WHERE id=?", q, q, d.id);
+      await audit(user, 'ATTRIBUTION_VALIDEE', { demande: d.id, ref_attribution: ref, quantite: q, op: r.op_id });
+      return { ...r, ref };
+    });
+  }
+  async function annulerDemande(user, demandeId, motif) {
+    need(user, 'pret');
+    if (!motif?.trim()) throw new AppError('MOTIF', 'Un motif est obligatoire pour annuler une demande.');
+    const id = idValide(demandeId);
+    const d = id ? await db.get('SELECT * FROM demandes WHERE id=?', id) : undefined;
+    if (!d) throw new AppError('DEMANDE', 'Demande introuvable.', 404);
+    if (d.statut === 'ANNULEE') throw new AppError('DEMANDE', 'Déjà annulée.', 409);
+    if (d.attribue > 0) throw new AppError('DEMANDE', 'Cette demande a déjà des attributions : elle ne peut plus être annulée.', 409);
+    await db.run("UPDATE demandes SET statut='ANNULEE' WHERE id=?", d.id);
+    await audit(user, 'DEMANDE_ANNULEE', { id: d.id, ref: d.ref, motif: txt(motif, 500, 'Le motif') });
+    return { ok: true };
+  }
+  const listSuperviseurs = () => db.all("SELECT DISTINCT superviseur FROM demandes WHERE statut<>'ANNULEE' ORDER BY superviseur").then((r) => r.map((x) => x.superviseur));
+  async function listDemandes({ superviseur, prestataire_id, statut, from, to, limit = 300 } = {}) {
+    const w = [], a = [];
+    if (superviseur) { w.push('d.superviseur=?'); a.push(superviseur); }
+    if (prestataire_id) { w.push('d.prestataire_id=?'); a.push(idValide(prestataire_id) ?? 0); }
+    if (statut) { w.push('d.statut=?'); a.push(statut); }
+    if (from) { w.push('d.date_demande>=?'); a.push(from); }
+    if (to) { w.push('d.date_demande<=?'); a.push(to); }
+    const demandes = await db.all(`SELECT d.*, p.nom prestataire, u.nom user_nom, d.quantite_demandee-d.attribue reste FROM demandes d
+      LEFT JOIN prestataires p ON p.id=d.prestataire_id LEFT JOIN users u ON u.id=d.user_id
+      ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY d.id DESC LIMIT ?`, ...a, Math.min(Number(limit) || 300, 1000));
+    if (!demandes.length) return [];
+    const attribs = await db.all(`SELECT o.id, o.reference_doc ref, o.date_op, o.demande_id, o.statut, u.nom user_nom,
+        (SELECT delta FROM lignes WHERE op_id=o.id LIMIT 1) quantite
+      FROM ops o LEFT JOIN users u ON u.id=o.user_id WHERE o.type='ATTRIBUTION' AND o.demande_id IN (${demandes.map(() => '?').join(',')}) ORDER BY o.id`,
+      ...demandes.map((d) => d.id));
+    return demandes.map((d) => ({ ...d, attributions: attribs.filter((x) => x.demande_id === d.id) }));
+  }
   async function regularisation(user, b) {
     const delta = Number(b.delta);
     if (!Number.isInteger(delta) || delta === 0) throw new AppError('QUANTITE', 'L\'écart doit être un entier non nul.');
@@ -322,6 +396,10 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
         // quantite du retour : portee par la ligne Odoo ; pour source AUTRE on ne peut pas la deduire
         if (p.source === 'AUTRE') throw new AppError('PRET', 'Annulation de retour non supportée pour un prêt hors Odoo.');
         await db.run("UPDATE prets SET restitue=restitue-?, statut='EN COURS' WHERE id=?", q, p.id);
+      }
+      if (op.type === 'ATTRIBUTION') {
+        const q = (await db.get('SELECT COALESCE(SUM(delta),0) q FROM lignes WHERE op_id=?', op.id)).q;
+        await db.run("UPDATE demandes SET attribue=attribue-?, statut=CASE WHEN attribue-?<=0 THEN 'EN_ATTENTE' ELSE 'PARTIELLE' END WHERE id=?", q, q, op.demande_id);
       }
       const r = await applyOp({ type: 'CONTREPASSATION', date: todayStr(), user, commentaire: motif, lignes, op_origine: op.id, pret_id: op.pret_id }, pend);
       await db.run("UPDATE ops SET statut='ANNULE', annulee_par=? WHERE id=?", r.op_id, op.id);
@@ -637,6 +715,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     logConnexion, listConnexions, listAudit, listSessions, revoquerSessions, listUtilisateurs,
     tx: db.tx, can, param, seuils, etatDe, audit, stockPrest, odooState, stocks, dashboard, history, listPrets, listAlertes, listRefs, verifier,
     ravitaillement, implantation, transfert, pret, retourPret, regularisation, majOdoo, annuler, modifierOperation, peutModifier, stockInitial, alertesInitiales,
+    demande, attribuer, annulerDemande, listDemandes, listSuperviseurs,
     creerUtilisateur, majUtilisateur, ajouterPrestataire, majPrestataire, majParams, changerMotDePasse, maintenance,
   };
 }
