@@ -131,6 +131,8 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     // Santé : par défaut SANS interroger la base (l'hébergeur appelle cette route en continu ; interroger la base la garderait éveillée
     // 24 h sur 24 et épuiserait le quota gratuit de Neon). « ?base=1 » vérifie aussi la base (500 si elle ne répond pas).
     if (path === '/api/sante') { if (q.base === '1') await db.get('SELECT 1 AS ok'); return send(res, 200, { ok: true }); }
+    // DIAGNOSTIC TEMPORAIRE (sans secret, à retirer après usage) : montre ce que le serveur reçoit, pour vérifier TRUST_PROXY/HSTS.
+    if (path === '/api/_diag') return send(res, 200, { trustProxy, estHttps: estHttps(req), 'x-forwarded-proto': req.headers['x-forwarded-proto'] ?? null, 'x-forwarded-for': req.headers['x-forwarded-for'] ?? null, 'cf-connecting-ip': req.headers['cf-connecting-ip'] ?? null, remoteAddress: req.socket.remoteAddress });
     if (path === '/api/login' && m === 'POST') {
       const b = await readBody(req);
       const ip = clientIp(req), appareil = req.headers['user-agent'], email = String(b.email || '').toLowerCase().slice(0, 200);
