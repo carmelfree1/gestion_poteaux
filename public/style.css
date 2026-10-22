@@ -372,3 +372,8 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 
 /* Demandes et attributions : référence d'attribution cliquable dans le tableau. */
 .shell .lien-att{padding:2px 8px;border:1px solid var(--pri);border-radius:999px;background:transparent;color:var(--pri);font-size:12px}
+
+/* Fiche de détail d'une opération (Historique / Suivi quotidien). */
+.fiche{margin:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}
+.fiche dt{color:var(--mut)}
+.fiche dd{margin:0}

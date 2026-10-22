@@ -34,7 +34,7 @@ const ligneOp = (o, ops) => {
     const anc = avant?.get(`${l.scope}:${l.prestataire_id ?? ''}`);
     return `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}${anc !== undefined && anc !== l.delta ? ` (était ${anc > 0 ? '+' : ''}${anc})` : ''}`;
   }).join(' · ') || '—';
-  return `<li class="m-op ${o.statut === 'ANNULE' ? 'annule' : ''} ${technique ? 'technique' : ''}"><span class="m-op-i">${ico(technique ? 'x' : ICONE_OP[o.type] || 'file')}</span>
+  return `<li class="m-op ${o.statut === 'ANNULE' ? 'annule' : ''} ${technique ? 'technique' : ''}" data-op="${o.id}"><span class="m-op-i">${ico(technique ? 'x' : ICONE_OP[o.type] || 'file')}</span>
     <div><b>${technique ? 'Annulation technique' : esc(C.TYPES[o.type] || o.type) + (corrige ? ' (modifiée)' : '') + (o.statut === 'ANNULE' ? ' (annulée)' : '')}</b><span>${detail}</span>
       <small>${esc(o.date_op)} · ${esc(o.user_nom || '')}${corrige ? ` · remplace n°${o.op_origine}` : technique ? ` · avant correction de n°${RE_CONTREPASSATION_MODIF.exec(o.commentaire)[1]}` : ''}</small></div></li>`;
 };
@@ -159,6 +159,19 @@ function formulaire(def) {
       };
     },
   };
+}
+
+// ---------- Fiche de détail d'une opération (Historique) : lecture seule, uniquement les données réellement enregistrées ----------
+function detailOperationMobile(o) {
+  if (!o) return;
+  const poteaux = o.lignes.filter((l) => l.scope === 'TERRAIN').reduce((a, l) => a + Math.abs(l.delta), 0);
+  feuille(`<h2>Opération n°${o.id}</h2><p class="m-note">${esc(C.TYPES[o.type] || o.type)} · ${esc(o.statut)}</p>
+    <ul class="m-resume"><li>Date réelle : <b>${esc(o.date_op)}</b></li><li>Enregistrée le : ${esc(C.fmtTs(o.ts))}</li><li>Total poteaux : <b>${poteaux}</b></li>
+      ${o.reference_doc ? `<li>Référence : ${esc(o.reference_doc)}</li>` : ''}<li>Enregistrée par : ${esc(o.user_nom || '—')}</li>
+      ${o.commentaire ? `<li>Commentaire : ${esc(o.commentaire)}</li>` : ''}</ul>
+    <h2 class="m-h">${ico('building')}Détail par prestataire</h2>
+    <ul class="m-ops">${o.lignes.map((l) => `<li class="m-op"><span class="m-op-i">${ico('building')}</span><div><b>${esc(l.prestataire || 'Odoo')} : ${l.delta > 0 ? '+' : ''}${l.delta}</b><span>${l.avant} → ${l.apres}</span></div></li>`).join('')}</ul>
+    <div class="m-duo"><button class="m-bouton pri" id="m-dfx" style="grid-column:1/-1">Fermer</button></div>`, (p, fermer) => { p.querySelector('#m-dfx').onclick = fermer; });
 }
 
 // ---------- Attribution d'une demande : crédite le stock du prestataire bénéficiaire, jamais plus que le reste à attribuer ----------
@@ -390,20 +403,24 @@ const VUES = {
     };
   },
 
-  async historique({ type = '', presta = '', q = '' } = {}) {
+  async historique({ date = '', type = '', presta = '', q = '' } = {}) {
     const [st] = await Promise.all([C.api('/stocks')]);
-    const p = new URLSearchParams(); if (type) p.set('type', type); if (presta) p.set('prestataire_id', presta); if (q) p.set('q', q); p.set('limit', '60');
+    const p = new URLSearchParams(); if (date) { p.set('from', date); p.set('to', date); } if (type) p.set('type', type); if (presta) p.set('prestataire_id', presta); if (q) p.set('q', q); p.set('limit', '60');
     const h = await C.api('/historique?' + p);
+    const valides = h.filter((o) => o.statut === 'VALIDE'), poteaux = valides.reduce((s, o) => s + o.lignes.filter((l) => l.scope === 'TERRAIN').reduce((a, l) => a + Math.abs(l.delta), 0), 0);
     return {
       titre: 'Historique',
-      html: `<form class="m-filtres" id="m-f"><select name="type" aria-label="Type"><option value="">Tous les types</option>${Object.entries(C.TYPES).map(([k, v]) => `<option value="${k}" ${k === type ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+      html: `<form class="m-filtres" id="m-f"><input type="date" name="date" aria-label="Date" value="${esc(date)}">
+          <select name="type" aria-label="Type"><option value="">Tous les types</option>${Object.entries(C.TYPES).map(([k, v]) => `<option value="${k}" ${k === type ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
           <select name="presta" aria-label="Prestataire"><option value="">Tous les prestataires</option>${st.map((s) => `<option value="${s.id}" ${String(s.id) === String(presta) ? 'selected' : ''}>${esc(s.nom)}</option>`).join('')}</select>
           <input name="q" type="search" placeholder="Référence ou commentaire" value="${esc(q)}"></form>
-        <ul class="m-ops">${h.map((o) => `${ligneOp(o, h)}${o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && C.me.droits.length ? `<li class="m-op-act">${C.me.droits.includes('modifier') && ['IMPLANTATION', 'RAVITAILLEMENT', 'TRANSFERT'].includes(o.type) ? `<button class="m-lien" data-m="${o.id}">${ico('pencil')}Modifier</button> ` : ''}<button class="m-lien del" data-c="${o.id}">${ico('x')}Annuler cette opération</button></li>` : ''}`).join('')}</ul>${h.length ? '' : vide('Aucune opération pour ces filtres.', 'search')}`,
+        <div class="m-faits grille"><div><b>${valides.length}</b><span>dossier${valides.length > 1 ? 's' : ''}</span></div><div><b>${poteaux}</b><span>poteau${poteaux > 1 ? 'x' : ''} au total</span></div></div>
+        <ul class="m-ops">${h.map((o) => `${ligneOp(o, h)}${o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && C.me.droits.length ? `<li class="m-op-act">${C.me.droits.includes('modifier') && ['IMPLANTATION', 'RAVITAILLEMENT', 'TRANSFERT'].includes(o.type) ? `<button class="m-lien" data-m="${o.id}">${ico('pencil')}Modifier</button> ` : ''}<button class="m-lien del" data-c="${o.id}">${ico('x')}Annuler cette opération</button></li>` : ''}`).join('')}</ul>${h.length ? '' : vide(date ? `Aucune activité enregistrée pour le ${date}.` : 'Aucune opération pour ces filtres.', 'search')}`,
       lier(z) {
         const f = $('#m-f', z); let t;
         f.addEventListener('change', () => { const v = Object.fromEntries(new FormData(f)); etat.pile[etat.pile.length - 1].params = v; afficher(true); });
         f.elements.q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => f.dispatchEvent(new Event('change')), 500); });
+        z.querySelectorAll('.m-op').forEach((li) => (li.onclick = (e) => { if (e.target.closest('button')) return; detailOperationMobile(h.find((o) => o.id === Number(li.dataset.op))); }));
         z.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => modifierMobile(h.find((o) => String(o.id) === b.dataset.m)).catch((er) => C.toast(er.message))));
         z.querySelectorAll('[data-c]').forEach((b) => (b.onclick = async () => {
           const motif = await demander('Motif de la correction', { bouton: 'Annuler l\'opération', aide: 'Le motif est obligatoire et conservé dans l\'historique.' }); if (!motif) return;

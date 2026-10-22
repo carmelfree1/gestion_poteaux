@@ -513,13 +513,27 @@ const PAGES = {
   async historique(el) {
     const q0 = cache.hq || ''; delete cache.hq; // recherche lancée depuis la barre du haut
     const [pr, us] = await Promise.all([api('/prestataires'), me.droits.includes('super') ? api('/utilisateurs') : []]);
-    el.innerHTML = `<form class="filters" id="hf"><input type="date" name="from" title="Du"><input type="date" name="to" title="Au">
+    // Suivi quotidien : pas de champ ni de filtre superviseur ici (c'est le journal des opérations de stock, pas des demandes).
+    el.innerHTML = `<form class="filters" id="hf"><input type="date" name="from" id="hfrom" title="Date (ou début de période)"><input type="date" name="to" id="hto" title="Au (laisser vide pour un seul jour)">
       <select name="prestataire_id"><option value="">Tous prestataires</option>${prestOptions(pr)}</select>
       <select name="type"><option value="">Tous types</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       ${us.length ? `<select name="user_id"><option value="">Tous utilisateurs</option>${us.map((u) => `<option value="${u.id}">${esc(u.nom)}</option>`).join('')}</select>` : ''}
-      <input name="q" placeholder="Prestataire, référence, commentaire, n°" value="${esc(q0)}"></form><div id="hl"></div>
+      <input name="q" placeholder="Prestataire, référence, commentaire, n°" value="${esc(q0)}"></form>
+      <div class="faits" id="hk" style="margin:0 0 14px"></div><div id="hl"></div>
       ${me.droits.includes('admin') ? '<p><a href="/api/export/historique.csv">Exporter en CSV</a></p>' : ''}`;
-    const load = async () => { const p = new URLSearchParams([...new FormData($('#hf'))].filter(([, v]) => v)); $('#hl').innerHTML = histTable(await api('/historique?' + p), true); bindCancel(); };
+    // Choisir seulement une date de début règle aussi la fin : on consulte une journée précise en un geste.
+    $('#hfrom').onchange = () => { if (!$('#hto').value) $('#hto').value = $('#hfrom').value; };
+    const load = async () => {
+      const p = new URLSearchParams([...new FormData($('#hf'))].filter(([, v]) => v));
+      const ops = await api('/historique?' + p);
+      const valides = ops.filter((o) => o.statut === 'VALIDE');
+      const poteaux = valides.reduce((s, o) => s + o.lignes.filter((l) => l.scope === 'TERRAIN').reduce((a, l) => a + Math.abs(l.delta), 0), 0);
+      $('#hk').innerHTML = `<div><dd>${valides.length}</dd><dt>${ico('file')}dossier${valides.length > 1 ? 's' : ''} (opérations valides)</dt></div><div><dd>${poteaux}</dd><dt>${ico('package')}poteau${poteaux > 1 ? 'x' : ''} au total</dt></div>`;
+      $('#hl').innerHTML = ops.length ? histTable(ops, true) : `<p class="live">${p.get('from') || p.get('to') ? `Aucune activité enregistrée pour ${p.get('from') === p.get('to') && p.get('from') ? 'le ' + p.get('from') : 'cette période'}.` : 'Aucune opération pour ces filtres.'}</p>`;
+      bindCancel();
+      // Chaque ligne ouvre une fiche de détail (sauf un clic sur Modifier/Annuler, qui garde son propre comportement).
+      $('#hl').querySelectorAll('tbody tr').forEach((tr, i) => { if (!ops[i]) return; tr.style.cursor = 'pointer'; tr.onclick = (e) => { if (e.target.closest('button')) return; detailOperation(ops[i]); }; });
+    };
     $('#hf').oninput = load; await load();
   },
 
@@ -694,6 +708,26 @@ function bindCancel() {
     try { await api(`/operations/${b.dataset.c}/annuler`, { method: 'POST', body: { motif } }); toast('Opération annulée par contrepassation.'); } catch (er) { toast(er.message); }
   }));
   document.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => modifierOperation(opsVues.get(Number(b.dataset.m))).catch((er) => toast(er.message))));
+}
+
+// Fiche de détail d'une opération (Suivi quotidien / Historique) : lecture seule, aucune donnée inventée, uniquement ce qui est réellement enregistré.
+function detailOperation(o) {
+  const poteaux = o.lignes.filter((l) => l.scope === 'TERRAIN').reduce((a, l) => a + Math.abs(l.delta), 0);
+  const dlg = document.createElement('dialog');
+  dlg.className = 'dlg-mod';
+  dlg.innerHTML = `<div class="form"><h3>Opération n°${o.id} · ${esc(TYPES[o.type] || o.type)}</h3>
+    <dl class="fiche"><dt>Date réelle</dt><dd>${esc(o.date_op)}</dd><dt>Enregistrée le</dt><dd>${esc(fmtTs(o.ts))}</dd>
+      <dt>Statut</dt><dd><span class="tag ${o.statut}">${o.statut}</span></dd>
+      <dt>Total poteaux</dt><dd><b>${poteaux}</b></dd>
+      ${o.reference_doc ? `<dt>Référence</dt><dd>${esc(o.reference_doc)}</dd>` : ''}
+      <dt>Enregistrée par</dt><dd>${esc(o.user_nom || '—')}</dd>
+      ${o.commentaire ? `<dt>Commentaire</dt><dd>${esc(o.commentaire)}</dd>` : ''}</dl>
+    <h3 style="margin-top:14px">Détail par prestataire</h3>
+    ${table(['Prestataire', 'Variation', 'Avant', 'Après'], o.lignes.map((l) => [esc(l.prestataire || 'Odoo'), `${l.delta > 0 ? '+' : ''}${l.delta}`, l.avant, l.apres]))}
+    <div class="filters" style="margin-top:14px"><button type="button" id="dfx">Fermer</button></div></div>`;
+  document.body.append(dlg); dlg.showModal();
+  dlg.querySelector('#dfx').onclick = () => { dlg.close(); dlg.remove(); };
+  dlg.addEventListener('close', () => dlg.remove());
 }
 
 // Fenêtre d'attribution : crédite le stock du prestataire bénéficiaire de la demande (comme un ravitaillement), jamais plus que le reste à attribuer.
