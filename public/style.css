@@ -281,7 +281,8 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 .seuil.crit{--c:var(--bad)}.seuil.vig{--c:var(--warn)}
 .seuil b{position:absolute;right:0;top:-19px;padding:0 5px;border-radius:6px;background:var(--card);font-size:11px;color:var(--c)}
 .cols{position:absolute;inset:0;display:flex;align-items:flex-end;gap:clamp(6px,1.2vw,18px);padding:0 6px}
-.col{position:relative;z-index:2;display:flex;flex:1;flex-direction:column;justify-content:flex-end;align-items:center;min-width:0;height:100%}
+.cols .col{position:relative;z-index:2;display:flex;flex:1;flex-direction:column;justify-content:flex-end;align-items:center;min-width:0;height:100%;border:0;padding:0;background:none;font:inherit;box-shadow:none;cursor:pointer}
+.cols .col:hover i{filter:brightness(.92)}
 .col i{display:block;width:min(100%,48px);min-height:2px;border-radius:12px 12px 4px 4px;background:var(--c)}
 .col .v{margin-bottom:4px;padding:0 3px;border-radius:6px;background:var(--card);font:700 17px/1 var(--titre);font-variant-numeric:tabular-nums}
 .noms{display:flex;gap:clamp(6px,1.2vw,18px);margin:8px 0 0 44px;padding:0 6px}
@@ -318,7 +319,8 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 .legende i{width:10px;height:10px;border-radius:50%;background:var(--c)}
 .legende b{margin-left:auto}
 .minis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.mini{display:flex;flex-direction:column;gap:2px;padding:14px;border:1px solid var(--bord);border-radius:16px}
+.minis .mini{display:flex;flex-direction:column;gap:2px;padding:14px;border:1px solid var(--bord);border-radius:16px;background:var(--card);box-shadow:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.minis .mini:hover{border-color:var(--pri)}
 .mini .tuile{margin-bottom:8px;width:34px;height:34px;border-radius:10px}
 .mini b{font:700 30px/1 var(--titre);font-variant-numeric:tabular-nums}
 .mini small{color:var(--mut);font-size:13px}

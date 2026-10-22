@@ -188,3 +188,6 @@ label.m-bouton{cursor:pointer}
 
 /* Ajustement rapide du stock (+ / -) depuis la fiche d'un prestataire. */
 .m-ajuste{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+
+/* Tableau de bord mobile : indicateurs cliquables ouvrant l'historique déjà filtré. */
+.m-faits .m-fait-b{flex:none;min-width:104px;padding:10px 12px;border:0;border-left:4px solid var(--pri);border-radius:0;background:var(--card);color:inherit;text-align:left;scroll-snap-align:start}

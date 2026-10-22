@@ -137,6 +137,24 @@ test('superviseurs : liste déduite des demandes existantes, sans doublon, sans 
   } finally { server.close(); }
 });
 
+test('tableau de bord : quantités attribuées et demandes en cours reflètent les attributions réelles, sans double comptage', async () => {
+  const { server, session, id } = await demarre();
+  try {
+    const adm = await session('admin@local.test', 'motdepasse-admin');
+    const a = await id('PRESTA A');
+    const avant = (await adm('/dashboard')).data.indicateurs;
+    const dem1 = (await adm('/demandes', 'POST', { superviseur: 'Jean K.', prestataire_id: a, quantite: 20 })).data;
+    assert.deepEqual((await adm('/dashboard')).data.indicateurs.attribue_total, avant.attribue_total, 'une demande seule ne compte pas comme attribué');
+    assert.equal((await adm('/dashboard')).data.indicateurs.demandes_en_cours, avant.demandes_en_cours + 1);
+    await adm(`/demandes/${dem1.demande_id}/attribuer`, 'POST', { quantite: 8, date: '2026-05-01' });
+    assert.equal((await adm('/dashboard')).data.indicateurs.attribue_total, avant.attribue_total + 8);
+    assert.equal((await adm('/dashboard')).data.indicateurs.demandes_en_cours, avant.demandes_en_cours + 1, 'demande partielle : toujours en cours');
+    await adm(`/demandes/${dem1.demande_id}/attribuer`, 'POST', { quantite: 12, date: '2026-05-02' });
+    assert.equal((await adm('/dashboard')).data.indicateurs.attribue_total, avant.attribue_total + 20);
+    assert.equal((await adm('/dashboard')).data.indicateurs.demandes_en_cours, avant.demandes_en_cours, 'demande exécutée : plus en cours');
+  } finally { server.close(); }
+});
+
 test('droits : lecture pour tous les comptes connectés, écriture nécessite le droit "pret"', async () => {
   const { server, session, id } = await demarre();
   try {

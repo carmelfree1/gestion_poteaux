@@ -5,7 +5,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const today = () => new Date().toISOString().slice(0, 10);
 const uuid = () => crypto.randomUUID();
 const fmtTs = (t) => (t ? new Date(t).toLocaleString('fr-FR') : '—');
-const TYPES = { RAVITAILLEMENT: 'Ravitaillement', IMPLANTATION: 'Implantation', TRANSFERT: 'Transfert', PRET: 'Prêt', RETOUR_PRET: 'Retour de prêt', REGUL_TERRAIN: 'Régul. terrain', REGUL_ODOO: 'Régul. Odoo', MAJ_ODOO: 'MAJ stock Odoo', STOCK_INITIAL: 'Stock d\'ouverture', CONTREPASSATION: 'Correction (contrepassation)', REPORT_RAPPROCHEMENT: 'Report rapprochement' };
+const TYPES = { RAVITAILLEMENT: 'Ravitaillement', IMPLANTATION: 'Implantation', TRANSFERT: 'Transfert', PRET: 'Prêt', RETOUR_PRET: 'Retour de prêt', ATTRIBUTION: 'Attribution', REGUL_TERRAIN: 'Régul. terrain', REGUL_ODOO: 'Régul. Odoo', MAJ_ODOO: 'MAJ stock Odoo', STOCK_INITIAL: 'Stock d\'ouverture', CONTREPASSATION: 'Correction (contrepassation)', REPORT_RAPPROCHEMENT: 'Report rapprochement' };
 
 let me = null, page = 'dashboard', live = false, cache = {}, mobile = null;
 let sonOn = true;
@@ -127,7 +127,7 @@ function render() {
   $('#out').onclick = async () => { await api('/logout', { method: 'POST' }); me = null; es?.close(); render(); };
   $('#son').onchange = async (e) => { sonOn = e.target.checked; await api('/me/prefs', { method: 'PATCH', body: { son: sonOn } }); };
   $('#cloche').onclick = () => { page = 'alertes'; render(); };
-  $('#rf').onsubmit = (e) => { e.preventDefault(); cache.hq = $('#rech').value.trim(); page = 'historique'; render(); }; // la recherche ouvre l'historique, déjà filtré
+  $('#rf').onsubmit = (e) => { e.preventDefault(); allerHistorique({ q: $('#rech').value.trim() }); }; // la recherche ouvre l'historique, déjà filtré
   setLive(); showPage(); majPastille();
 }
 // Raccourci « / » : place le curseur dans la recherche (comme sur les sites modernes), sauf pendant une saisie.
@@ -157,10 +157,14 @@ function entetePage() {
   $('#actions').innerHTML = a.join('');
   liensInternes($('#actions'));
 }
-// Éléments [data-go="page"] : ouvrent une autre page de l'application.
+// Éléments [data-go="page"] : ouvrent une autre page de l'application. [data-hist] : ouvrent l'Historique avec ces filtres (JSON). [data-presta] : mouvements d'un prestataire.
 function liensInternes(racine) {
   racine.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { page = b.dataset.go; render(); }));
+  racine.querySelectorAll('[data-hist]').forEach((b) => (b.onclick = () => allerHistorique(JSON.parse(b.dataset.hist))));
+  racine.querySelectorAll('[data-presta]').forEach((b) => (b.onclick = () => allerHistorique({ prestataire_id: b.dataset.presta })));
 }
+// Ouvre l'Historique avec des filtres déjà choisis (tuile du tableau de bord, recherche) : les filtres restent affichés et combinables.
+function allerHistorique(filtres) { cache.histFiltres = filtres; page = 'historique'; render(); }
 
 function renderLogin() {
   document.body.classList.remove('mobile');
@@ -274,7 +278,7 @@ function barres(stocks, seuils) {
   return `<div class="barres${anime}" role="group" aria-label="Stock par prestataire, avec les seuils critique (${seuils.critique}) et vigilance (${seuils.vigilance})">
     <div class="plan"><div class="graduations" aria-hidden="true">${graduations}</div>
       <i class="seuil crit" style="bottom:${pos(seuils.critique)}%"><b>${seuils.critique}</b></i><i class="seuil vig" style="bottom:${pos(seuils.vigilance)}%"><b>${seuils.vigilance}</b></i>
-      <div class="cols">${stocks.map((s) => `<div class="col etat-${s.etat}" title="${esc(s.nom)} : ${s.stock} poteaux, ${ETAT_TXT[s.etat]}"><span class="v">${s.stock}</span><i style="height:${pos(Math.max(s.stock, 0))}%"></i></div>`).join('')}</div></div>
+      <div class="cols">${stocks.map((s) => `<button type="button" class="col etat-${s.etat}" data-presta="${s.id}" title="${esc(s.nom)} : ${s.stock} poteaux, ${ETAT_TXT[s.etat]} · voir les mouvements"><span class="v">${s.stock}</span><i style="height:${pos(Math.max(s.stock, 0))}%"></i></button>`).join('')}</div></div>
     <div class="noms">${stocks.map((s) => `<span title="${esc(s.nom)}">${esc(s.nom)}</span>`).join('')}</div>
     <p class="live legende-b"><span class="pt etat-CONFORME"></span>Conforme <span class="pt etat-VIGILANCE"></span>Vigilance (jusqu'à ${seuils.vigilance}) <span class="pt etat-CRITIQUE"></span>Critique (jusqu'à ${seuils.critique})</p></div>`;
 }
@@ -286,7 +290,7 @@ function anneau(stocks) {
   return `<div class="anneau" role="img" aria-label="${ok} prestataire(s) conforme(s) sur ${n}, ${vig} en vigilance, ${crit} critique(s)" style="--a:${a}%;--b:${b}%"><div><b>${ok}<small>/${n}</small></b><span>conformes</span></div></div>
     <ul class="legende"><li class="etat-CONFORME"><i></i>Conforme<b>${ok}</b></li><li class="etat-VIGILANCE"><i></i>Vigilance<b>${vig}</b></li><li class="etat-CRITIQUE"><i></i>Critique<b>${crit}</b></li></ul>`;
 }
-const ICONE_OPERATION = { IMPLANTATION: 'pin', RAVITAILLEMENT: 'truck', TRANSFERT: 'swap', PRET: 'undo', RETOUR_PRET: 'undo', MAJ_ODOO: 'refresh', REGUL_TERRAIN: 'sliders', REGUL_ODOO: 'sliders', CONTREPASSATION: 'x', STOCK_INITIAL: 'package' };
+const ICONE_OPERATION = { IMPLANTATION: 'pin', RAVITAILLEMENT: 'truck', TRANSFERT: 'swap', PRET: 'undo', RETOUR_PRET: 'undo', ATTRIBUTION: 'send', MAJ_ODOO: 'refresh', REGUL_TERRAIN: 'sliders', REGUL_ODOO: 'sliders', CONTREPASSATION: 'x', STOCK_INITIAL: 'package' };
 
 const PAGES_DASHBOARD = async () => {
   const d = await api('/dashboard');
@@ -299,9 +303,14 @@ const PAGES_DASHBOARD = async () => {
   const operations = d.dernieres.slice(0, 6).map((x) => `<li><span class="tuile">${ico(ICONE_OPERATION[x.type] || 'file')}</span>
       <div><b>${esc(TYPES[x.type] || x.type)}</b><small>${x.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join(' · ') || '—'}</small><small>${esc(x.date_op)} · ${esc(x.user_nom || '')}</small></div>
       <span class="tag ${x.statut}">${x.statut === 'ANNULE' ? 'Annulée' : 'Valide'}</span></li>`).join('');
-  const activite = [['pin', 'implantés aujourd\'hui', ind.aujourdhui], ['calendar', 'cette semaine', ind.semaine], ['calendar', 'ce mois', ind.mois],
-    ['check', 'posés au total', d.terrain.implantations], ['truck', 'ravitaillés au total', d.terrain.ravitaillements], ['swap', 'transferts', d.terrain.transferts]]
-    .map(([i, l, v]) => `<div class="mini"><span class="tuile">${ico(i)}</span><b>${v}</b><small>${l}</small></div>`).join('');
+  const aujourdhui = new Date().toISOString().slice(0, 10);
+  const activite = [
+    ['pin', 'implantés aujourd\'hui', ind.aujourdhui, { type: 'IMPLANTATION', from: aujourdhui, to: aujourdhui }],
+    ['calendar', 'cette semaine', ind.semaine, { type: 'IMPLANTATION' }], ['calendar', 'ce mois', ind.mois, { type: 'IMPLANTATION' }],
+    ['check', 'posés au total', d.terrain.implantations, { type: 'IMPLANTATION' }], ['truck', 'ravitaillés au total', d.terrain.ravitaillements, { type: 'RAVITAILLEMENT' }],
+    ['swap', 'transferts', d.terrain.transferts, { type: 'TRANSFERT' }], ['send', 'poteaux attribués', ind.attribue_total, { type: 'ATTRIBUTION' }],
+  ].map(([i, l, v, filtre]) => `<button type="button" class="mini" data-hist='${JSON.stringify(filtre)}' title="Voir le détail"><span class="tuile">${ico(i)}</span><b>${v}</b><small>${l}</small></button>`).join('')
+    + `<button type="button" class="mini" data-go="demandes"><span class="tuile">${ico('send')}</span><b>${ind.demandes_en_cours}</b><small>demandes en cours</small></button>`;
   return `<div class="kpis">
       ${kpi('kpi-pri', 'Stock total', d.total.valeur ?? '—', d.total.valeur == null ? 'À additionner : voir Paramètres' : `${ico('trending-up')}Odoo + prestataires`, 'stocks')}
       ${kpi('', 'Stock Odoo', o ? o.disponible : '—', o ? `Référence ${o.reference} au ${esc(o.date_releve)}` : 'Aucune référence saisie', 'odoo')}
@@ -511,14 +520,14 @@ const PAGES = {
   },
 
   async historique(el) {
-    const q0 = cache.hq || ''; delete cache.hq; // recherche lancée depuis la barre du haut
+    const f0 = cache.histFiltres || {}; delete cache.histFiltres; // recherche ou tuile du tableau de bord : filtres déjà choisis, conservés ici
     const [pr, us] = await Promise.all([api('/prestataires'), me.droits.includes('super') ? api('/utilisateurs') : []]);
     // Suivi quotidien : pas de champ ni de filtre superviseur ici (c'est le journal des opérations de stock, pas des demandes).
-    el.innerHTML = `<form class="filters" id="hf"><input type="date" name="from" id="hfrom" title="Date (ou début de période)"><input type="date" name="to" id="hto" title="Au (laisser vide pour un seul jour)">
-      <select name="prestataire_id"><option value="">Tous prestataires</option>${prestOptions(pr)}</select>
-      <select name="type"><option value="">Tous types</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+    el.innerHTML = `<form class="filters" id="hf"><input type="date" name="from" id="hfrom" title="Date (ou début de période)" value="${esc(f0.from || '')}"><input type="date" name="to" id="hto" title="Au (laisser vide pour un seul jour)" value="${esc(f0.to || '')}">
+      <select name="prestataire_id"><option value="">Tous prestataires</option>${prestOptions(pr, f0.prestataire_id)}</select>
+      <select name="type"><option value="">Tous types</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${k === f0.type ? 'selected' : ''}>${v}</option>`).join('')}</select>
       ${us.length ? `<select name="user_id"><option value="">Tous utilisateurs</option>${us.map((u) => `<option value="${u.id}">${esc(u.nom)}</option>`).join('')}</select>` : ''}
-      <input name="q" placeholder="Prestataire, référence, commentaire, n°" value="${esc(q0)}"></form>
+      <input name="q" placeholder="Prestataire, référence, commentaire, n°" value="${esc(f0.q || '')}"></form>
       <div class="faits" id="hk" style="margin:0 0 14px"></div><div id="hl"></div>
       ${me.droits.includes('admin') ? '<p><a href="/api/export/historique.csv">Exporter en CSV</a></p>' : ''}`;
     // Choisir seulement une date de début règle aussi la fin : on consulte une journée précise en un geste.

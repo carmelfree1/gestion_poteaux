@@ -456,12 +456,13 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     const imp = (from) => net('IMPLANTATION', 'AND o.date_op>=?', [from]);
     const terrain = st.reduce((a, s) => a + s.stock, 0);
     const distincts = (await param('odoo_terrain_distincts')) === 'oui';
-    const [prets, evol, implAuj, implSem, implMois, implTot, ravTot, nbTransferts, dernieres] = await Promise.all([
+    const [prets, evol, implAuj, implSem, implMois, implTot, ravTot, nbTransferts, dernieres, attribueTot, demandesEnCours] = await Promise.all([
       db.get("SELECT COUNT(*) n, COALESCE(SUM(quantite-restitue),0) reste FROM prets WHERE statut='EN COURS'"),
       db.all(`SELECT o.date_op d, SUM(-l.delta) q FROM ops o JOIN lignes l ON l.op_id=o.id
         WHERE o.type='IMPLANTATION' AND o.statut='VALIDE' AND o.date_op >= to_char(CURRENT_DATE - 29, 'YYYY-MM-DD') GROUP BY o.date_op ORDER BY o.date_op`),
       imp(today), imp(wk), imp(mo), net('IMPLANTATION'), net('RAVITAILLEMENT'),
       db.get("SELECT COUNT(*) n FROM ops WHERE type='TRANSFERT' AND statut='VALIDE'"), history({ limit: 8 }),
+      net('ATTRIBUTION'), db.get("SELECT COUNT(*) n FROM demandes WHERE statut IN ('EN_ATTENTE','PARTIELLE')"),
     ]);
     return {
       seuils: t,
@@ -473,7 +474,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
       total: !o ? { valeur: null, avertissement: 'Stock Odoo non renseigné.' }
         : { valeur: distincts ? o.disponible + terrain : null,
             avertissement: distincts ? null : 'Rapprochement nécessaire : confirmez que le stock Odoo et le stock terrain sont distincts (Paramètres) avant d\'additionner.' },
-      indicateurs: { aujourdhui: implAuj, semaine: implSem, mois: implMois, prets_en_cours: prets.n, reste_a_restituer: prets.reste },
+      indicateurs: { aujourdhui: implAuj, semaine: implSem, mois: implMois, prets_en_cours: prets.n, reste_a_restituer: prets.reste, attribue_total: attribueTot, demandes_en_cours: demandesEnCours.n },
       stocks: st, evolution: evol, dernieres, synchro: now(),
     };
   }

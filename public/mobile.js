@@ -11,7 +11,7 @@ let enDirect = false;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (s, r = racine) => r.querySelector(s);
 const droit = (d) => C.me.droits.includes(d);
-const ICONE_OP = { IMPLANTATION: 'pin', RAVITAILLEMENT: 'truck', TRANSFERT: 'swap', PRET: 'undo', RETOUR_PRET: 'undo', MAJ_ODOO: 'refresh', REGUL_TERRAIN: 'sliders', REGUL_ODOO: 'sliders', CONTREPASSATION: 'x', STOCK_INITIAL: 'package', REPORT_RAPPROCHEMENT: 'refresh' };
+const ICONE_OP = { IMPLANTATION: 'pin', RAVITAILLEMENT: 'truck', TRANSFERT: 'swap', PRET: 'undo', RETOUR_PRET: 'undo', ATTRIBUTION: 'send', MAJ_ODOO: 'refresh', REGUL_TERRAIN: 'sliders', REGUL_ODOO: 'sliders', CONTREPASSATION: 'x', STOCK_INITIAL: 'package', REPORT_RAPPROCHEMENT: 'refresh' };
 const ETAT_TXT = { CONFORME: 'Conforme', VIGILANCE: 'Vigilance', CRITIQUE: 'Critique', ANOMALIE: 'Anomalie' };
 const vibrer = (m) => { try { navigator.vibrate?.(m); } catch {} };
 
@@ -239,7 +239,8 @@ const COMPTE_STOCK = (st, id) => st.find((s) => String(s.id) === String(id));
 const VUES = {
   async accueil() {
     const d = await C.api('/dashboard'), o = d.odoo, max = echelleMax(d.stocks, d.seuils), ind = d.indicateurs;
-    const faits = [['Aujourd\'hui', ind.aujourdhui], ['Semaine', ind.semaine], ['Mois', ind.mois], ['Prêts en cours', ind.prets_en_cours], ['À restituer', ind.reste_a_restituer]];
+    const faits = [['Aujourd\'hui', ind.aujourdhui, { date: C.today(), type: 'IMPLANTATION' }], ['Semaine', ind.semaine, null], ['Mois', ind.mois, null],
+      ['Attribués', ind.attribue_total, { type: 'ATTRIBUTION' }], ['Prêts en cours', ind.prets_en_cours, null], ['À restituer', ind.reste_a_restituer, null]];
     return {
       titre: 'Accueil',
       html: `<section class="m-hero"><span class="m-hero-l">Stock total</span><b class="m-hero-n ${d.total.valeur == null ? 'absent' : ''}">${d.total.valeur ?? '—'}</b>
@@ -249,12 +250,13 @@ const VUES = {
         <h2 class="m-h">${ico('gauge')}Stock par prestataire</h2>
         <ul class="m-liste">${d.stocks.map((s) => `<li><button class="m-ligne etat-${s.etat}" data-presta="${s.id}"><span class="m-nom">${esc(s.nom)}</span><b class="m-val">${s.stock}</b>${jauge(s.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[s.etat]}</span></button></li>`).join('')}</ul>
         <p class="m-note">Repères : critique jusqu'à ${d.seuils.critique}, vigilance jusqu'à ${d.seuils.vigilance}.</p>
-        <div class="m-faits">${faits.map(([l, v]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+        <div class="m-faits">${faits.map(([l, v, filtre]) => filtre ? `<button type="button" class="m-fait-b" data-hist='${JSON.stringify(filtre)}'><b>${v}</b><span>${l}</span></button>` : `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
         <h2 class="m-h">${ico('history')}Dernières opérations</h2>
         <ul class="m-ops">${d.dernieres.slice(0, 6).map(ligneOp).join('') || ''}</ul>${d.dernieres.length ? '' : vide('Aucune opération pour l\'instant.')}`,
       lier(z) {
         z.querySelectorAll('[data-presta]').forEach((b) => (b.onclick = () => ouvrir('prestataire', { id: b.dataset.presta })));
         z.querySelector('[data-go]')?.addEventListener('click', () => aller('stocks'));
+        z.querySelectorAll('[data-hist]').forEach((b) => (b.onclick = () => ouvrir('historique', JSON.parse(b.dataset.hist))));
       },
     };
   },
