@@ -59,7 +59,9 @@ function refreshPage() { clearTimeout(timer); timer = setTimeout(() => { if (me)
 const MENU = [
   ['dashboard', 'Tableau de bord'], ['stocks', 'Stocks prestataires'], ['odoo', 'Mise à jour du stock Odoo', 'odoo_ref'],
   ['implantations', 'Implantations journalières', 'implantation'], ['ravitaillements', 'Ravitaillements', 'ravitaillement'],
-  ['transferts', 'Transferts', 'transfert'], ['prets', 'Prêts et restitutions'], ['demandes', 'Demandes et attributions'], ['alertes', 'Alertes'],
+  // « Prêts et restitutions » n'est plus dans le menu (repris par « Demandes et attributions », qui couvre le même besoin sans retour physique) ;
+  // les anciens prêts restent visibles et filtrables dans l'Historique (type Prêt / Retour de prêt), rien n'est supprimé ni inaccessible.
+  ['transferts', 'Transferts', 'transfert'], ['demandes', 'Demandes et attributions'], ['alertes', 'Alertes'],
   ['historique', 'Historique'], ['admin', 'Paramètres', 'admin'], ['import', 'Import Excel', 'admin'], ['super', 'Super administration', 'super'],
 ];
 // ---------- Version téléphone ----------
@@ -205,6 +207,18 @@ function table(cols, rows, empty = 'Aucune donnée.') {
     rows.length ? rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${cols.length}">${empty}</td></tr>`}</tbody></table></div>`;
 }
 function prestOptions(list, sel) { return list.map((p) => `<option value="${p.id}" ${p.id == sel ? 'selected' : ''}>${esc(p.nom)}${p.stock !== undefined ? ` (${p.stock})` : ''}</option>`).join(''); }
+// Pagination côté client (la liste est déjà chargée) : évite les longs défilements sans complexifier le serveur.
+// `cle` identifie la pagination (une par tableau) ; le numéro de page courant est gardé en mémoire le temps de la session.
+function pager(liste, cle, taille = 20) {
+  const n = Math.max(1, Math.ceil(liste.length / taille));
+  const p = Math.min(Math.max(1, cache[cle] || 1), n); cache[cle] = p;
+  const nav = n > 1 ? `<div class="pagin"><button type="button" data-pp="${cle}:-1" ${p <= 1 ? 'disabled' : ''} aria-label="Page précédente">${ico('chevron-left')}</button><span>Page ${p} / ${n} · ${liste.length} au total</span><button type="button" data-pp="${cle}:1" ${p >= n ? 'disabled' : ''} aria-label="Page suivante">${ico('chevron-right')}</button></div>` : '';
+  return { page: liste.slice((p - 1) * taille, p * taille), nav };
+}
+// Relie les boutons [data-pp="cle:±1"] d'une pagination au rechargement de son tableau.
+function bindPager(racine, recharger) {
+  racine.querySelectorAll('[data-pp]').forEach((b) => (b.onclick = () => { const [cle, sens] = b.dataset.pp.split(':'); cache[cle] = (cache[cle] || 1) + Number(sens); recharger(); }));
+}
 const ETAT_TXT = { CONFORME: 'Conforme', VIGILANCE: 'Vigilance', CRITIQUE: 'Critique', ANOMALIE: 'Anomalie (négatif)' };
 let jaugesAnimees = false; // l'animation d'entrée ne joue qu'une fois, pas à chaque synchronisation
 function evolution(ev) {
@@ -324,7 +338,7 @@ const PAGES_DASHBOARD = async () => {
       <section class="carte c-ops"><header><h3>${ico('history')}Dernières opérations</h3><button data-go="historique">Historique</button></header>${operations ? `<ul class="liste-ops">${operations}</ul>` : '<p class="live">Aucune opération pour l\'instant.</p>'}</section>
       <section class="carte c-evol"><header><h3>${ico('chart')}Implantations, 30 jours</h3></header>${evolution(d.evolution)}</section>
       <section class="carte c-etats"><header><h3>${ico('layers')}États des stocks</h3></header>${anneau(d.stocks)}</section>
-      <section class="carte sombre c-prets"><header><h3>${ico('undo')}Prêts en cours</h3><button class="rond clair" data-go="prets" aria-label="Ouvrir les prêts">${ico('arrow-up-right')}</button></header>
+      <section class="carte sombre c-prets"><header><h3>${ico('undo')}Prêts en cours</h3><button class="rond clair" data-hist='{"type":"PRET"}' aria-label="Voir les prêts dans l'historique">${ico('arrow-up-right')}</button></header>
         <p class="chiffre">${ind.prets_en_cours}</p><p class="pied">${ind.reste_a_restituer} poteau${ind.reste_a_restituer > 1 ? 'x' : ''} à restituer</p><div class="vague" aria-hidden="true"></div></section>
       <section class="carte c-activite"><header><h3>${ico('calendar')}Activité</h3></header><div class="minis">${activite}</div></section>
     </div>`;
@@ -335,10 +349,12 @@ const PAGES = {
 
   async stocks(el) {
     const s = await api('/stocks'), peutAjuster = me.droits.includes('regul_terrain');
+    const { page, nav } = pager(s, 'pStocks');
     el.innerHTML = table(['Prestataire', 'Stock disponible', 'État', 'Dernier ravitaillement', ...(peutAjuster ? ['Ajuster'] : [])],
-      s.map((x) => [`<b>${esc(x.nom)}</b>`, x.stock, tagEtat(x.etat), esc(x.dernier_ravitaillement || '—'),
-        ...(peutAjuster ? [`<button class="rond" data-ajuste="${x.id}" data-sens="1" title="Ajouter des poteaux à ${esc(x.nom)}" aria-label="Ajouter des poteaux à ${esc(x.nom)}">${ico('plus')}</button> <button class="rond" data-ajuste="${x.id}" data-sens="-1" title="Retirer des poteaux à ${esc(x.nom)}" aria-label="Retirer des poteaux à ${esc(x.nom)}">${ico('minus')}</button>`] : [])]))
+      page.map((x) => [`<b>${esc(x.nom)}</b>`, x.stock, tagEtat(x.etat), esc(x.dernier_ravitaillement || '—'),
+        ...(peutAjuster ? [`<button class="rond" data-ajuste="${x.id}" data-sens="1" title="Ajouter des poteaux à ${esc(x.nom)}" aria-label="Ajouter des poteaux à ${esc(x.nom)}">${ico('plus')}</button> <button class="rond" data-ajuste="${x.id}" data-sens="-1" title="Retirer des poteaux à ${esc(x.nom)}" aria-label="Retirer des poteaux à ${esc(x.nom)}">${ico('minus')}</button>`] : [])])) + nav
       + (me.droits.includes('admin') ? '<p><a href="/api/export/stocks.csv">Exporter en CSV</a></p>' : '');
+    bindPager(el, () => PAGES.stocks(el));
     if (!peutAjuster) return;
     el.querySelectorAll('[data-ajuste]').forEach((b) => (b.onclick = () => {
       const x = s.find((p) => String(p.id) === b.dataset.ajuste);
@@ -348,7 +364,7 @@ const PAGES = {
 
   async odoo(el) {
     const [refs, d] = await Promise.all([api('/odoo/refs'), api('/dashboard')]);
-    const o = d.odoo;
+    const o = d.odoo; const { page, nav } = pager(refs, 'pOdoo');
     el.innerHTML = `<div class="warn">Saisissez ici la quantité <b>réelle</b> affichée dans Odoo. Elle devient le nouveau point de référence ; l'ancienne valeur est conservée et aucun mouvement antérieur n'est supprimé ni déduit une seconde fois.</div>
     <form class="form" id="f"><h3>MISE À JOUR DU STOCK ODOO</h3>
       <p>Stock Odoo actuellement calculé : <b>${o ? o.disponible : '—'}</b></p>
@@ -360,7 +376,8 @@ const PAGES = {
       <button class="pri">Valider la nouvelle référence</button></form>
     <h3 style="margin:16px 0 8px">Historique des références</h3>
     ${table(['Date relevé', 'Valeur saisie', 'Ancienne valeur calculée', 'Écart', 'Utilisateur', 'Enregistré le', 'Motif'],
-      refs.map((r) => [r.date_releve, `<b>${r.valeur}</b>`, r.ancienne_valeur ?? '—', r.ecart ?? '—', esc(r.user_nom), fmtTs(r.ts), esc(r.motif || '')]))}`;
+      page.map((r) => [r.date_releve, `<b>${r.valeur}</b>`, r.ancienne_valeur ?? '—', r.ecart ?? '—', esc(r.user_nom), fmtTs(r.ts), esc(r.motif || '')])) + nav}`;
+    bindPager(el, () => PAGES.odoo(el));
     const f = $('#f'); let cle = uuid();
     f.onsubmit = async (e) => {
       e.preventDefault(); $('#e').textContent = '';
@@ -487,13 +504,15 @@ const PAGES = {
       const p = new URLSearchParams([...new FormData($('#dff'))].filter(([, v]) => v));
       cache.demFiltres = Object.fromEntries(p);
       const demandes = await api('/demandes?' + p);
+      const { page, nav } = pager(demandes, 'pDem');
       $('#dl').innerHTML = table(['Référence', 'Date', 'Superviseur', 'Prestataire', 'Motif', 'Demandé', 'Attribué', 'Reste', 'Statut', 'Attributions', 'Actions'],
-        demandes.map((d) => [d.ref, d.date_demande, esc(d.superviseur), esc(d.prestataire), esc(d.motif || ''), d.quantite_demandee, d.attribue, `<b>${d.reste}</b>`,
+        page.map((d) => [d.ref, d.date_demande, esc(d.superviseur), esc(d.prestataire), esc(d.motif || ''), d.quantite_demandee, d.attribue, `<b>${d.reste}</b>`,
           `<span class="tag ${{ EN_ATTENTE: 'VIGILANCE', PARTIELLE: 'VIGILANCE', EXECUTEE: 'CONFORME', ANNULEE: 'ANNULE' }[d.statut]}">${{ EN_ATTENTE: 'En attente', PARTIELLE: 'Partielle', EXECUTEE: 'Exécutée', ANNULEE: 'Annulée' }[d.statut]}</span>`,
           d.attributions.map((a) => `<button class="lien-att" data-att="${a.id}">${esc(a.ref)}</button>`).join(' ') || '—',
           [peutAttribuer && !['EXECUTEE', 'ANNULEE'].includes(d.statut) ? `<button data-attribuer="${d.id}">Attribuer</button>` : '',
             peutAttribuer && d.statut === 'EN_ATTENTE' ? `<button class="del" data-annuler-dem="${d.id}">Annuler</button>` : ''].join(' ')]),
-        'Aucune demande pour ces filtres.');
+        'Aucune demande pour ces filtres.') + nav;
+      bindPager($('#dl'), charger);
       const parDemande = new Map(demandes.map((d) => [d.id, d]));
       $('#dl').querySelectorAll('[data-attribuer]').forEach((b) => (b.onclick = () => attribuerDemande(parDemande.get(Number(b.dataset.attribuer))).catch((er) => toast(er.message))));
       $('#dl').querySelectorAll('[data-annuler-dem]').forEach((b) => (b.onclick = async () => {
@@ -505,17 +524,21 @@ const PAGES = {
         alert(`Attribution ${a.ref}\nDemande d'origine : ${d.ref}\nSuperviseur : ${d.superviseur}\nPrestataire : ${d.prestataire}\nMotif de la demande : ${d.motif || '—'}\nQuantité demandée : ${d.quantite_demandee}\nQuantité de cette attribution : ${a.quantite}\nDate : ${a.date_op}${a.statut === 'ANNULE' ? '\n(attribution annulée)' : ''}`);
       }));
     };
-    $('#dff').oninput = charger; await charger();
+    $('#dff').oninput = () => { cache.pDem = 1; charger(); }; await charger();
   },
   async alertes(el) {
     const a = await api('/alertes');
+    const { page, nav } = pager(a, 'pAlertes');
     el.innerHTML = `<div class="card" id="pushbox" style="margin-bottom:14px"></div>`
-      + table(['Date', 'Prestataire', 'Stock', 'Seuil', 'Message', 'Envoi'], a.map((x) => [fmtTs(x.ts), `<b>${esc(x.prestataire)}</b>`, x.stock, x.seuil, esc(x.message), esc(x.statut_envoi)]), 'Aucune alerte.')
+      + table(['Date', 'Prestataire', 'Stock', 'Seuil', 'Message', 'Envoi'], page.map((x) => [fmtTs(x.ts), `<b>${esc(x.prestataire)}</b>`, x.stock, x.seuil, esc(x.message), esc(x.statut_envoi)]), 'Aucune alerte.') + nav
       + (me.role === 'super_admin' ? '<h3 style="margin:16px 0 8px">Détail des envois push</h3><div id="envois"></div>' : '');
+    bindPager(el, () => PAGES.alertes(el));
     await renderPush();
     if (me.role === 'super_admin') {
       const e = await api('/push/envois');
-      $('#envois').innerHTML = table(['Date', 'Utilisateur', 'Appareil', 'Résultat', 'Tentatives', 'Erreur'], e.map((x) => [fmtTs(x.ts), esc(x.user_nom || ''), `<small>${esc(x.appareil || '')}</small>`, `<span class="tag ${x.statut === 'OK' ? 'CONFORME' : 'CRITIQUE'}">${x.statut}</span>`, x.tentatives, esc(x.erreur || '')]), 'Aucun envoi.');
+      const pe = pager(e, 'pEnvois');
+      $('#envois').innerHTML = table(['Date', 'Utilisateur', 'Appareil', 'Résultat', 'Tentatives', 'Erreur'], pe.page.map((x) => [fmtTs(x.ts), esc(x.user_nom || ''), `<small>${esc(x.appareil || '')}</small>`, `<span class="tag ${x.statut === 'OK' ? 'CONFORME' : 'CRITIQUE'}">${x.statut}</span>`, x.tentatives, esc(x.erreur || '')]), 'Aucun envoi.') + pe.nav;
+      bindPager($('#envois'), () => PAGES.alertes(el));
     }
   },
 
@@ -538,12 +561,13 @@ const PAGES = {
       const valides = ops.filter((o) => o.statut === 'VALIDE');
       const poteaux = valides.reduce((s, o) => s + o.lignes.filter((l) => l.scope === 'TERRAIN').reduce((a, l) => a + Math.abs(l.delta), 0), 0);
       $('#hk').innerHTML = `<div><dd>${valides.length}</dd><dt>${ico('file')}dossier${valides.length > 1 ? 's' : ''} (opérations valides)</dt></div><div><dd>${poteaux}</dd><dt>${ico('package')}poteau${poteaux > 1 ? 'x' : ''} au total</dt></div>`;
-      $('#hl').innerHTML = ops.length ? histTable(ops, true) : `<p class="live">${p.get('from') || p.get('to') ? `Aucune activité enregistrée pour ${p.get('from') === p.get('to') && p.get('from') ? 'le ' + p.get('from') : 'cette période'}.` : 'Aucune opération pour ces filtres.'}</p>`;
-      bindCancel();
+      const { page, nav } = pager(ops, 'pHist');
+      $('#hl').innerHTML = ops.length ? histTable(page, true) + nav : `<p class="live">${p.get('from') || p.get('to') ? `Aucune activité enregistrée pour ${p.get('from') === p.get('to') && p.get('from') ? 'le ' + p.get('from') : 'cette période'}.` : 'Aucune opération pour ces filtres.'}</p>`;
+      bindCancel(); bindPager($('#hl'), load);
       // Chaque ligne ouvre une fiche de détail (sauf un clic sur Modifier/Annuler, qui garde son propre comportement).
-      $('#hl').querySelectorAll('tbody tr').forEach((tr, i) => { if (!ops[i]) return; tr.style.cursor = 'pointer'; tr.onclick = (e) => { if (e.target.closest('button')) return; detailOperation(ops[i]); }; });
+      $('#hl').querySelectorAll('tbody tr').forEach((tr, i) => { if (!page[i]) return; tr.style.cursor = 'pointer'; tr.onclick = (e) => { if (e.target.closest('button')) return; detailOperation(page[i]); }; });
     };
-    $('#hf').oninput = load; await load();
+    $('#hf').oninput = () => { cache.pHist = 1; load(); }; await load();
   },
 
   async admin(el) {
@@ -576,38 +600,43 @@ const PAGES = {
     el.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { cache.superTab = b.dataset.t; PAGES.super(el); }));
     const sp = $('#sp'), roles = ['super_admin', 'admin'];
     if (tab === 'comptes') {
-      const us = await api('/utilisateurs');
+      const us = await api('/utilisateurs'); const { page: pus, nav: nus } = pager(us, 'pComptes');
       sp.innerHTML = table(['Nom', 'E-mail', 'Rôle', 'Actif', 'Reçoit les alertes', 'Appareils push', 'Dernière connexion', 'Sessions', 'Actions'],
-        us.map((u) => [esc(u.nom), esc(u.email), `<select data-u="${u.id}" data-k="role">${roles.map((r) => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}</select>`,
+        pus.map((u) => [esc(u.nom), esc(u.email), `<select data-u="${u.id}" data-k="role">${roles.map((r) => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}</select>`,
           `<input type="checkbox" data-u="${u.id}" data-k="actif" ${u.actif ? 'checked' : ''}>`, `<input type="checkbox" data-u="${u.id}" data-k="alertes" ${u.alertes ? 'checked' : ''}>`, u.push_appareils, fmtTs(u.derniere_connexion), u.sessions_actives,
-          `<button data-pw="${u.id}" title="Nouveau mot de passe" aria-label="Nouveau mot de passe">${ico('key')}</button> <button data-rv="${u.id}" title="Fermer les sessions" aria-label="Fermer les sessions">${ico('log-out')}</button>`]))
+          `<button data-pw="${u.id}" title="Nouveau mot de passe" aria-label="Nouveau mot de passe">${ico('key')}</button> <button data-rv="${u.id}" title="Fermer les sessions" aria-label="Fermer les sessions">${ico('log-out')}</button>`])) + nus
         + `<form class="form" id="uf" style="margin-top:12px"><h3>Nouveau compte</h3><label>Nom</label><input name="nom" required><label>E-mail</label><input name="email" type="email" required>
         <label>Rôle</label><select name="role">${roles.map((r) => `<option ${r === 'admin' ? 'selected' : ''}>${r}</option>`).join('')}</select><label>Mot de passe (10 caractères min.)</label><input name="mot_de_passe" type="password" minlength="8" required autocomplete="new-password">
         <p class="err" id="ue"></p><button class="pri">Créer le compte</button></form>`;
+      bindPager(sp, () => PAGES.super(el));
       $('#uf').onsubmit = async (e) => { e.preventDefault(); try { await api('/utilisateurs', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Compte créé.'); PAGES.super(el); } catch (er) { $('#ue').textContent = er.message; } };
       sp.querySelectorAll('[data-u]').forEach((i) => (i.onchange = async () => { try { await api('/utilisateurs/' + i.dataset.u, { method: 'PATCH', body: { [i.dataset.k]: i.type === 'checkbox' ? i.checked : i.value } }); toast('Compte mis à jour.'); PAGES.super(el); } catch (er) { toast(er.message); PAGES.super(el); } }));
       sp.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = async () => { const pw = prompt('Nouveau mot de passe (10 caractères minimum) :'); if (!pw) return; try { await api('/utilisateurs/' + b.dataset.pw, { method: 'PATCH', body: { mot_de_passe: pw } }); toast('Mot de passe modifié.'); } catch (er) { toast(er.message); } }));
       sp.querySelectorAll('[data-rv]').forEach((b) => (b.onclick = async () => { if (!confirm('Fermer toutes les sessions de ce compte ?')) return; const r = await api(`/utilisateurs/${b.dataset.rv}/revoquer`, { method: 'POST', body: {} }); toast(`${r.revoquees} session(s) fermée(s).`); PAGES.super(el); }));
     } else if (tab === 'prestataires') {
-      const pr = await api('/prestataires');
-      sp.innerHTML = table(['Nom', 'Actif', ''], pr.map((p) => [esc(p.nom), p.actif ? 'oui' : 'non', `<button data-pa="${p.id}" data-v="${p.actif ? 0 : 1}">${p.actif ? 'Désactiver' : 'Réactiver'}</button> <button data-pn="${p.id}" data-nom="${esc(p.nom)}">Renommer</button>`]))
+      const pr = await api('/prestataires'); const { page: ppr, nav: npr } = pager(pr, 'pPrestas');
+      sp.innerHTML = table(['Nom', 'Actif', ''], ppr.map((p) => [esc(p.nom), p.actif ? 'oui' : 'non', `<button data-pa="${p.id}" data-v="${p.actif ? 0 : 1}">${p.actif ? 'Désactiver' : 'Réactiver'}</button> <button data-pn="${p.id}" data-nom="${esc(p.nom)}">Renommer</button>`])) + npr
         + `<form class="filters" id="np" style="margin-top:10px"><input name="nom" placeholder="Nouveau prestataire" required><button class="pri">Ajouter</button></form><p class="live">Un prestataire ne peut être désactivé que si son stock est à zéro. Rien n'est supprimé.</p>`;
+      bindPager(sp, () => PAGES.super(el));
       $('#np').onsubmit = async (e) => { e.preventDefault(); try { await api('/prestataires', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Prestataire ajouté.'); PAGES.super(el); } catch (er) { toast(er.message); } };
       sp.querySelectorAll('[data-pa]').forEach((b) => (b.onclick = async () => { try { await api('/prestataires/' + b.dataset.pa, { method: 'PATCH', body: { actif: b.dataset.v === '1' } }); PAGES.super(el); } catch (er) { toast(er.message); } }));
       sp.querySelectorAll('[data-pn]').forEach((b) => (b.onclick = async () => { const n = prompt('Nouveau nom :', b.dataset.nom); if (!n) return; try { await api('/prestataires/' + b.dataset.pn, { method: 'PATCH', body: { nom: n } }); PAGES.super(el); } catch (er) { toast(er.message); } }));
     } else if (tab === 'sessions') {
-      const ss = await api('/audit/sessions');
-      sp.innerHTML = table(['Utilisateur', 'E-mail', 'Rôle', 'Sessions', 'Expire'], ss.map((x) => [esc(x.nom), esc(x.email), esc(x.role), x.sessions, fmtTs(x.expires)]), 'Aucune session active.');
+      const ss = await api('/audit/sessions'); const { page: pss, nav: nss } = pager(ss, 'pSessions');
+      sp.innerHTML = table(['Utilisateur', 'E-mail', 'Rôle', 'Sessions', 'Expire'], pss.map((x) => [esc(x.nom), esc(x.email), esc(x.role), x.sessions, fmtTs(x.expires)]), 'Aucune session active.') + nss;
+      bindPager(sp, () => PAGES.super(el));
     } else if (tab === 'connexions') {
       sp.innerHTML = `<form class="filters" id="cf"><select name="evenement"><option value="">Tous événements</option><option>CONNEXION</option><option>ECHEC</option><option>DECONNEXION</option><option>SESSION_REVOQUEE</option><option>BLOQUE</option><option>EXPIRATION</option></select><input name="q" placeholder="E-mail ou adresse IP"></form><div id="cl"></div>`;
       const load = async () => { const p = new URLSearchParams([...new FormData($('#cf'))].filter(([, v]) => v));
-        const c = await api('/audit/connexions?' + p);
+        const c = await api('/audit/connexions?' + p); const { page, nav } = pager(c, 'pConnexions');
         $('#cl').innerHTML = table(['Date', 'Événement', 'E-mail', 'Utilisateur', 'Adresse IP', 'Appareil', 'Détail'],
-          c.map((x) => [fmtTs(x.ts), `<span class="tag ${x.evenement === 'CONNEXION' || x.evenement === 'DECONNEXION' ? 'CONFORME' : x.evenement === 'ECHEC' || x.evenement === 'BLOQUE' ? 'CRITIQUE' : 'VIGILANCE'}">${x.evenement}</span>`, esc(x.email), esc(x.user_nom || ''), esc(x.ip), `<small>${esc(x.appareil)}</small>`, esc(x.detail || '')]), 'Aucun événement.'); };
-      $('#cf').oninput = load; await load();
+          page.map((x) => [fmtTs(x.ts), `<span class="tag ${x.evenement === 'CONNEXION' || x.evenement === 'DECONNEXION' ? 'CONFORME' : x.evenement === 'ECHEC' || x.evenement === 'BLOQUE' ? 'CRITIQUE' : 'VIGILANCE'}">${x.evenement}</span>`, esc(x.email), esc(x.user_nom || ''), esc(x.ip), `<small>${esc(x.appareil)}</small>`, esc(x.detail || '')]), 'Aucun événement.') + nav;
+        bindPager($('#cl'), load); };
+      $('#cf').oninput = () => { cache.pConnexions = 1; load(); }; await load();
     } else {
-      const a = await api('/audit/actions');
-      sp.innerHTML = table(['Date', 'Utilisateur', 'Action', 'Détail'], a.map((x) => [fmtTs(x.ts), esc(x.user_nom || ''), esc(x.action), `<small>${esc(x.detail)}</small>`]), 'Aucune action.');
+      const a = await api('/audit/actions'); const { page, nav } = pager(a, 'pActions');
+      sp.innerHTML = table(['Date', 'Utilisateur', 'Action', 'Détail'], page.map((x) => [fmtTs(x.ts), esc(x.user_nom || ''), esc(x.action), `<small>${esc(x.detail)}</small>`]), 'Aucune action.') + nav;
+      bindPager(sp, () => PAGES.super(el));
     }
   },
 };

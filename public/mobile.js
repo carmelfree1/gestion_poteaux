@@ -293,10 +293,12 @@ const VUES = {
   },
 
   async saisie() {
+    // Version mobile allégée : les fonctions clés seulement. « Prêt »/« Retour de prêt » sont repris par « Demande » (même besoin, sans retour physique) ;
+    // les anciens prêts restent consultables et restituables depuis l'Historique si besoin (rien n'est supprimé côté serveur).
     const tuiles = [['implantation', 'pin', 'Implantation', 'Poteaux posés aujourd\'hui', 'implantation'], ['ravitaillement', 'truck', 'Ravitaillement', 'Livraison à un prestataire', 'ravitaillement'],
-      ['transfert', 'swap', 'Transfert', 'Entre deux prestataires', 'transfert'], ['pret', 'undo', 'Prêt', 'Poteaux prêtés à un superviseur', 'pret'],
+      ['transfert', 'swap', 'Transfert', 'Entre deux prestataires', 'transfert'],
       ['demande', 'send', 'Demande', 'Attribution à un prestataire, sans retour', 'pret'],
-      ['retour', 'rotate', 'Retour de prêt', 'Restitution physique', 'retour'], ['import_impl', 'file', 'Import Excel', 'Implantations depuis un fichier', 'implantation'], ['odoo', 'refresh', 'Stock Odoo', 'Nouvelle référence', 'odoo_ref']].filter((t) => droit(t[4]));
+      ['import_impl', 'file', 'Import Excel', 'Implantations depuis un fichier', 'implantation'], ['odoo', 'refresh', 'Stock Odoo', 'Nouvelle référence', 'odoo_ref']].filter((t) => droit(t[4]));
     return {
       titre: 'Saisie',
       html: `<p class="m-aide">Que voulez-vous enregistrer ?</p><div class="m-tuiles">${tuiles.map(([k, i, t, s]) => `<button class="m-tuile" data-f="${k}">${ico(i)}<b>${t}</b><span>${s}</span></button>`).join('')}</div>${tuiles.length ? '' : vide('Votre compte ne permet pas de saisir des opérations.')}`,
@@ -396,7 +398,8 @@ const VUES = {
   },
 
   async plus() {
-    const rows = [['historique', 'history', 'Historique', null], ['prets', 'undo', 'Prêts et restitutions', null], ['demandes', 'send', 'Demandes et attributions', null], ['odoo', 'refresh', 'Stock Odoo', null], ['parametres', 'sliders', 'Paramètres', 'admin'], ['import', 'database', 'Import Excel', 'admin'], ['super', 'shield', 'Super administration', 'super'], ['compte', 'user', 'Mon compte', null]]
+    // « Prêts et restitutions » n'est plus listé (repris par « Demandes et attributions » juste au-dessus) : l'historique garde tout l'ancien suivi.
+    const rows = [['historique', 'history', 'Historique', null], ['demandes', 'send', 'Demandes et attributions', null], ['odoo', 'refresh', 'Stock Odoo', null], ['parametres', 'sliders', 'Paramètres', 'admin'], ['import', 'database', 'Import Excel', 'admin'], ['super', 'shield', 'Super administration', 'super'], ['compte', 'user', 'Mon compte', null]]
       .filter((r) => !r[3] || droit(r[3]));
     return {
       titre: 'Plus',

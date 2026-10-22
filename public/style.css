@@ -379,3 +379,8 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 .fiche{margin:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}
 .fiche dt{color:var(--mut)}
 .fiche dd{margin:0}
+
+/* Pagination des tableaux. */
+.pagin{display:flex;align-items:center;justify-content:center;gap:14px;margin:12px 0 2px;font-size:13px;color:var(--mut)}
+.shell .pagin button{padding:6px;border-radius:50%;width:30px;height:30px}
+.shell .pagin button:disabled{opacity:.35}
