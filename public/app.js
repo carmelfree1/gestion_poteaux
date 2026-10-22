@@ -98,6 +98,7 @@ const SOUS_TITRE = {
 const initiales = (nom) => String(nom || '').split(/\s+/).filter(Boolean).slice(0, 2).map((m) => m[0]).join('').toUpperCase() || '?';
 
 function render() {
+  document.body.classList.toggle('page-connexion', !me); // fond sombre de la page de connexion sur toute la fenêtre
   if (!me) return renderLogin();
   if (estMobile()) return monterMobile();
   document.body.classList.remove('mobile');
