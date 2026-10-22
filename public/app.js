@@ -59,9 +59,7 @@ function refreshPage() { clearTimeout(timer); timer = setTimeout(() => { if (me)
 const MENU = [
   ['dashboard', 'Tableau de bord'], ['stocks', 'Stocks prestataires'], ['odoo', 'Mise à jour du stock Odoo', 'odoo_ref'],
   ['implantations', 'Implantations journalières', 'implantation'], ['ravitaillements', 'Ravitaillements', 'ravitaillement'],
-  // « Prêts et restitutions » n'est plus dans le menu (repris par « Demandes et attributions », qui couvre le même besoin sans retour physique) ;
-  // les anciens prêts restent visibles et filtrables dans l'Historique (type Prêt / Retour de prêt), rien n'est supprimé ni inaccessible.
-  ['transferts', 'Transferts', 'transfert'], ['demandes', 'Demandes et attributions'], ['alertes', 'Alertes'],
+  ['transferts', 'Transferts', 'transfert'], ['prets', 'Prêts et restitutions'], ['demandes', 'Demandes et attributions'], ['alertes', 'Alertes'],
   ['historique', 'Historique'], ['admin', 'Paramètres', 'admin'], ['import', 'Import Excel', 'admin'], ['super', 'Super administration', 'super'],
 ];
 // ---------- Version téléphone ----------
@@ -338,7 +336,7 @@ const PAGES_DASHBOARD = async () => {
       <section class="carte c-ops"><header><h3>${ico('history')}Dernières opérations</h3><button data-go="historique">Historique</button></header>${operations ? `<ul class="liste-ops">${operations}</ul>` : '<p class="live">Aucune opération pour l\'instant.</p>'}</section>
       <section class="carte c-evol"><header><h3>${ico('chart')}Implantations, 30 jours</h3></header>${evolution(d.evolution)}</section>
       <section class="carte c-etats"><header><h3>${ico('layers')}États des stocks</h3></header>${anneau(d.stocks)}</section>
-      <section class="carte sombre c-prets"><header><h3>${ico('undo')}Prêts en cours</h3><button class="rond clair" data-hist='{"type":"PRET"}' aria-label="Voir les prêts dans l'historique">${ico('arrow-up-right')}</button></header>
+      <section class="carte sombre c-prets"><header><h3>${ico('undo')}Prêts en cours</h3><button class="rond clair" data-go="prets" aria-label="Ouvrir les prêts et restitutions">${ico('arrow-up-right')}</button></header>
         <p class="chiffre">${ind.prets_en_cours}</p><p class="pied">${ind.reste_a_restituer} poteau${ind.reste_a_restituer > 1 ? 'x' : ''} à restituer</p><div class="vague" aria-hidden="true"></div></section>
       <section class="carte c-activite"><header><h3>${ico('calendar')}Activité</h3></header><div class="minis">${activite}</div></section>
     </div>`;
