@@ -10,7 +10,7 @@ after(fermerBase);
 async function setup() {
   const db = await baseVide();
   const events = [];
-  const svc = createService(db, { notify: (e) => { events.push(e); return 1; } });
+  const svc = createService(db, { notify: (e) => { events.push(e); return 1; }, modificateur: 'admin@local.test' }); // regul_terrain : réservé au compte désigné
   await creerComptes(db, { super_admin: 'xxxxxxxxxx', admin: 'xxxxxxxxxx' });
   const u = (role) => db.get('SELECT * FROM users WHERE role=?', role);
   // Deux roles seulement : les prestataires n'ont pas de compte. Alias conserves pour la lisibilite des scenarios.

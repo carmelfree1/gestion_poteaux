@@ -178,7 +178,8 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       req.on('close', () => { clearInterval(ping); clients.delete(c); });
       return;
     }
-    if (path === '/api/me') return send(res, 200, { ...user, token: undefined, inactivite_min: Math.round(inactiviteMs / 60000), droits: ['odoo_ref', 'ravitaillement', 'implantation', 'transfert', 'pret', 'retour', 'regul_terrain', 'regul_odoo', 'admin', 'super'].filter((p) => can(user, p === 'admin' ? '*' : p)).concat(svc.peutModifier(user) ? ['modifier'] : []) });
+    // regul_terrain (ajuster le stock d'un prestataire) : réservé au compte administrateur désigné, comme la modification d'un enregistrement.
+    if (path === '/api/me') return send(res, 200, { ...user, token: undefined, inactivite_min: Math.round(inactiviteMs / 60000), droits: ['odoo_ref', 'ravitaillement', 'implantation', 'transfert', 'pret', 'retour', 'regul_odoo', 'admin', 'super'].filter((p) => can(user, p === 'admin' ? '*' : p)).concat(svc.peutModifier(user) ? ['modifier', ...(can(user, 'regul_terrain') ? ['regul_terrain'] : [])] : []) });
     if (path === '/api/me/prefs' && m === 'PATCH') {
       const b = await readBody(req);
       await db.run('UPDATE users SET son=? WHERE id=?', b.son ? 1 : 0, user.id);

@@ -245,6 +245,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
       return run((pend) => applyOp({ type: 'REGUL_ODOO', cle: b.cle, date, user, commentaire: motif, allowNegative: false, lignes: [{ scope: 'ODOO', delta }] }, pend));
     }
     need(user, 'regul_terrain');
+    if (!peutModifier(user)) throw new AppError('INTERDIT', 'Seul le compte administrateur désigné peut ajuster le stock d\'un prestataire.', 403);
     const p = await prest(b.prestataire_id);
     return run((pend) => applyOp({ type: 'REGUL_TERRAIN', cle: b.cle, date, user, commentaire: motif, allowNegative: user.role === 'admin', lignes: [{ scope: 'TERRAIN', prestataire_id: p.id, delta }] }, pend));
   }

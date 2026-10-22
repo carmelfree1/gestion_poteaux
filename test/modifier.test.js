@@ -124,3 +124,30 @@ test('modifier un transfert, et cas refusés (motif, type non modifiable, opéra
     assert.equal((await adm(`/operations/${pret}`, 'PATCH', { ...ok, motif: 'x' })).status, 400);
   } finally { server.close(); }
 });
+
+test('ajuster le stock (+/-) : réservé au compte désigné, comme Modifier ; le super administrateur ne le voit pas même avec les droits du rôle', async () => {
+  const { server, session, stocks, id } = await demarre();
+  try {
+    const adm = await session('admin@local.test', 'motdepasse-admin'), sup = await session('super@local.test', 'motdepasse-super');
+    assert.ok((await adm('/me')).data.droits.includes('regul_terrain'));
+    assert.ok(!(await sup('/me')).data.droits.includes('regul_terrain'), "le super administrateur a le rôle mais n'est pas le compte désigné");
+    const a = await id('PRESTA A');
+    const avant = (await stocks())['PRESTA A'];
+    const refuse = await sup('/regularisations', 'POST', { cible: 'TERRAIN', prestataire_id: a, delta: 10, motif: 'inventaire' });
+    assert.equal(refuse.status, 403);
+    assert.equal((await stocks())['PRESTA A'], avant, 'rien n\'a été écrit');
+    const ok = await adm('/regularisations', 'POST', { cible: 'TERRAIN', prestataire_id: a, delta: 10, motif: 'inventaire physique' });
+    assert.equal(ok.status, 200);
+    assert.equal((await stocks())['PRESTA A'], avant + 10);
+    const retire = await adm('/regularisations', 'POST', { cible: 'TERRAIN', prestataire_id: a, delta: -4, motif: 'poteaux cassés' });
+    assert.equal(retire.status, 200);
+    assert.equal((await stocks())['PRESTA A'], avant + 6);
+    // Sans compte désigné (variable absente) : personne ne peut ajuster
+    const sans = await demarre('');
+    try {
+      const admSans = await sans.session('admin@local.test', 'motdepasse-admin');
+      assert.ok(!(await admSans('/me')).data.droits.includes('regul_terrain'));
+      assert.equal((await admSans('/regularisations', 'POST', { cible: 'TERRAIN', prestataire_id: await sans.id('PRESTA A'), delta: 5, motif: 'x' })).status, 403);
+    } finally { sans.server.close(); }
+  } finally { server.close(); }
+});
