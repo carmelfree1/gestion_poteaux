@@ -456,7 +456,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     if (type) { w.push('o.type=?'); a.push(type); }
     if (user_id) { w.push('o.user_id=?'); a.push(idValide(user_id) ?? 0); }
     if (prestataire_id) { w.push('EXISTS (SELECT 1 FROM lignes x WHERE x.op_id=o.id AND x.prestataire_id=?)'); a.push(idValide(prestataire_id) ?? 0); }
-    if (q) { w.push("(o.reference_doc ILIKE ? OR o.commentaire ILIKE ? OR CAST(o.id AS TEXT)=?)"); a.push(`%${q}%`, `%${q}%`, String(q)); }
+    if (q) { w.push("(o.reference_doc ILIKE ? OR o.commentaire ILIKE ? OR CAST(o.id AS TEXT)=? OR EXISTS (SELECT 1 FROM lignes x JOIN prestataires px ON px.id=x.prestataire_id WHERE x.op_id=o.id AND px.nom ILIKE ?))"); a.push(`%${q}%`, `%${q}%`, String(q), `%${q}%`); }
     const ops = await db.all(`SELECT o.*, u.nom user_nom FROM ops o LEFT JOIN users u ON u.id=o.user_id
       ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY o.id DESC LIMIT ?`, ...a, Math.min(Number(limit) || 200, 1000));
     if (!ops.length) return [];

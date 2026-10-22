@@ -53,7 +53,7 @@ function connectEvents() {
 }
 const setLive = () => { mobile?.live(live); const l = $('.live'); if (l) { l.className = 'live' + (live ? '' : ' off'); l.innerHTML = `<i></i>${live ? 'Synchronisé en direct' : 'Hors ligne – reconnexion…'}`; } };
 let timer;
-function refreshPage() { clearTimeout(timer); timer = setTimeout(() => { if (me && ['dashboard', 'stocks', 'prets', 'alertes'].includes(page) && !document.activeElement?.closest('form')) showPage(true); }, 150); }
+function refreshPage() { clearTimeout(timer); timer = setTimeout(() => { if (me) majPastille(); if (me && ['dashboard', 'stocks', 'prets', 'alertes'].includes(page) && !document.activeElement?.closest('form')) showPage(true); }, 150); }
 
 // ---------- Squelette ----------
 const MENU = [
@@ -87,21 +87,79 @@ async function monterMobile() {
 }
 matchMedia('(max-width: 820px)').addEventListener('change', () => { try { if (localStorage.getItem('vue')) return; } catch {} if (me) location.reload(); });
 
+// Menu principal (groupe « Menu ») ; le reste forme le groupe « Général ».
+const GROUPE_MENU = ['dashboard', 'stocks', 'odoo', 'implantations', 'ravitaillements', 'transferts', 'prets', 'alertes', 'historique'];
+const SOUS_TITRE = {
+  dashboard: 'Vue d\'ensemble des stocks de poteaux, en direct.', stocks: 'Stock disponible chez chaque prestataire.', odoo: 'Référence du stock Odoo et son historique.',
+  implantations: 'Les poteaux posés sont déduits du stock du prestataire.', ravitaillements: 'Livraisons de poteaux aux prestataires.', transferts: 'Mouvements de poteaux entre prestataires.',
+  prets: 'Prêts aux superviseurs et restitutions.', alertes: 'Alertes de stock critique et notifications.', historique: 'Journal complet et immuable des opérations.',
+  admin: 'Seuils d\'alerte et paramètres.', import: 'Importer des classeurs Excel.', super: 'Comptes, prestataires et audit.',
+};
+const initiales = (nom) => String(nom || '').split(/\s+/).filter(Boolean).slice(0, 2).map((m) => m[0]).join('').toUpperCase() || '?';
+
 function render() {
   if (!me) return renderLogin();
   if (estMobile()) return monterMobile();
   document.body.classList.remove('mobile');
   const droits = new Set(me.droits);
-  $('#app').innerHTML = `<div class="shell"><nav><h1><img class="marque logo-theme" src="/logo-symbole.png" alt="Côte d'Ivoire Cables" width="36" height="36"><span>Stocks poteaux<small>Côte d'Ivoire Cables</small></span></h1>
-    ${MENU.filter((m) => !m[2] || droits.has(m[2])).map(([k, t]) => `<a data-p="${k}" class="${k === page ? 'on' : ''}"${k === page ? ' aria-current="page"' : ''}>${avec(ICONE_MENU[k], t)}</a>`).join('')}
-    <a class="vm" href="/?m=1">${ico('smartphone')}<span>Version mobile</span></a>
-    <div class="u"><div class="qui">${ico('user')}<span>${esc(me.nom)}<br><small>${esc(me.role)}</small></span></div><label class="son">${ico('volume')}<input type="checkbox" id="son" ${sonOn ? 'checked' : ''}> Son des alertes</label>
-    <button id="out">Déconnexion</button></div></nav><main><div class="top"><h2 id="titre"></h2><span class="live"></span></div><div id="page"></div></main></div>`;
-  document.querySelectorAll('nav a').forEach((a) => (a.onclick = () => { page = a.dataset.p; render(); }));
+  const visibles = MENU.filter((m) => !m[2] || droits.has(m[2]));
+  const lien = ([k, t]) => `<a data-p="${k}" href="/?p=${k}" class="${k === page ? 'on' : ''}"${k === page ? ' aria-current="page"' : ''}>${avec(ICONE_MENU[k], t)}${k === 'alertes' ? '<b class="pastille" id="pastille" hidden></b>' : ''}</a>`;
+  const general = visibles.filter((m) => !GROUPE_MENU.includes(m[0]));
+  $('#app').innerHTML = `<div class="shell"><nav aria-label="Navigation principale">
+    <h1><img class="marque logo-theme" src="/logo-symbole.png" alt="Côte d'Ivoire Cables" width="36" height="36"><span>Stocks poteaux<small>Côte d'Ivoire Cables</small></span></h1>
+    <p class="groupe">Menu</p>${visibles.filter((m) => GROUPE_MENU.includes(m[0])).map(lien).join('')}
+    <p class="groupe">Général</p>${general.map(lien).join('')}
+    <a class="vm" href="/?m=1">${avec('smartphone', 'Version mobile')}</a>
+    <label class="son">${ico('volume')}<span>Son des alertes</span><input type="checkbox" id="son" ${sonOn ? 'checked' : ''}></label>
+    <button class="nl" id="out">${avec('log-out', 'Déconnexion')}</button>
+  </nav><main>
+    <header class="barre">
+      <form class="recherche" id="rf" role="search"><span class="loupe">${ico('search')}</span><input id="rech" type="search" placeholder="Rechercher : prestataire, référence, n°…" aria-label="Rechercher dans l'historique des opérations" autocomplete="off"><kbd aria-hidden="true">/</kbd></form>
+      <span class="live"></span>
+      <button class="rond" id="cloche" aria-label="Voir les alertes">${ico('bell')}<i class="point" id="point" hidden></i></button>
+      <div class="qui"><span class="avatar" aria-hidden="true">${esc(initiales(me.nom))}</span><span class="qui-t">${esc(me.nom)}<small>${me.role === 'super_admin' ? 'Super administrateur' : 'Administrateur'}</small></span></div>
+    </header>
+    <div class="entete"><div><h2 id="titre"></h2><p class="sous" id="sous"></p></div><div class="actions" id="actions"></div></div>
+    <div id="page"></div></main></div>`;
+  document.querySelectorAll('nav a[data-p]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); page = a.dataset.p; render(); }));
   $('#out').onclick = async () => { await api('/logout', { method: 'POST' }); me = null; es?.close(); render(); };
   $('#son').onchange = async (e) => { sonOn = e.target.checked; await api('/me/prefs', { method: 'PATCH', body: { son: sonOn } }); };
-  setLive(); showPage();
+  $('#cloche').onclick = () => { page = 'alertes'; render(); };
+  $('#rf').onsubmit = (e) => { e.preventDefault(); cache.hq = $('#rech').value.trim(); page = 'historique'; render(); }; // la recherche ouvre l'historique, déjà filtré
+  setLive(); showPage(); majPastille();
 }
+// Raccourci « / » : place le curseur dans la recherche (comme sur les sites modernes), sauf pendant une saisie.
+addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || !$('#rech')) return;
+  e.preventDefault(); $('#rech').focus();
+});
+// Pastille « stocks critiques » (menu Alertes et cloche), mise à jour à chaque synchronisation.
+async function majPastille() {
+  try {
+    const n = (await api('/stocks')).filter((s) => s.etat === 'CRITIQUE' || s.etat === 'ANOMALIE').length;
+    const p = $('#pastille'), pt = $('#point');
+    if (p) { p.textContent = n; p.hidden = !n; }
+    if (pt) pt.hidden = !n;
+  } catch { /* hors ligne : on garde l'état précédent */ }
+}
+// Titre, sous-titre et boutons d'action de la page courante.
+function entetePage() {
+  const m = MENU.find((x) => x[0] === page);
+  $('#titre').innerHTML = m ? avec(ICONE_MENU[m[0]], m[1]) : '';
+  $('#sous').textContent = SOUS_TITRE[page] || '';
+  const a = [];
+  if (page === 'dashboard') {
+    if (me.droits.includes('implantation')) a.push(`<button class="pri" data-go="implantations">${ico('plus')}Nouvelle implantation</button>`);
+    if (me.droits.includes('admin')) a.push(`<button data-go="import">${ico('file')}Importer un Excel</button>`);
+  }
+  $('#actions').innerHTML = a.join('');
+  liensInternes($('#actions'));
+}
+// Éléments [data-go="page"] : ouvrent une autre page de l'application.
+function liensInternes(racine) {
+  racine.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { page = b.dataset.go; render(); }));
+}
+
 function renderLogin() {
   document.body.classList.remove('mobile');
   $('#app').innerHTML = `<main class="cx"><form class="cx-form" id="lf">
@@ -143,24 +201,15 @@ function table(cols, rows, empty = 'Aucune donnée.') {
 function prestOptions(list, sel) { return list.map((p) => `<option value="${p.id}" ${p.id == sel ? 'selected' : ''}>${esc(p.nom)}${p.stock !== undefined ? ` (${p.stock})` : ''}</option>`).join(''); }
 const ETAT_TXT = { CONFORME: 'Conforme', VIGILANCE: 'Vigilance', CRITIQUE: 'Critique', ANOMALIE: 'Anomalie (négatif)' };
 let jaugesAnimees = false; // l'animation d'entrée ne joue qu'une fois, pas à chaque synchronisation
-function jauges(stocks, seuils) {
-  // Échelle commune : les seuils tombent au même endroit sur toutes les lignes.
-  const max = Math.max(seuils.vigilance * 1.6, ...stocks.map((s) => s.stock), 1);
-  const pos = (v) => Math.min(100, Math.max(0, v / max * 100));
-  const html = `<div class="reperes"><span></span><div class="echelle">
-      <span style="left:${pos(seuils.critique)}%">${seuils.critique}</span><span style="left:${pos(seuils.vigilance)}%">${seuils.vigilance}</span></div><span></span><span></span></div>`
-    + stocks.map((s) => `<div class="jauge etat-${s.etat}"><span class="nom" title="${esc(s.nom)}">${esc(s.nom)}</span>
-      <div class="piste" role="img" aria-label="${esc(s.nom)} : ${s.stock} poteaux, ${ETAT_TXT[s.etat]}"><i class="rempli" style="--w:${pos(Math.max(s.stock, 0))}%"></i><b class="rep" style="left:${pos(seuils.critique)}%"></b><b class="rep" style="left:${pos(seuils.vigilance)}%"></b></div>
-      <span class="val">${s.stock}</span><span class="etat-txt">${ETAT_TXT[s.etat]}</span></div>`).join('');
-  const anime = jaugesAnimees ? '' : ' anime'; jaugesAnimees = true;
-  return `<div class="${anime.trim()}">${html}<p class="live">Repères : jusqu'à ${seuils.critique} poteaux, stock critique ; jusqu'à ${seuils.vigilance}, vigilance.</p></div>`;
-}
 function evolution(ev) {
-  if (!ev.length) return '<p class="live">Aucune implantation sur 30 jours.</p>';
-  const max = Math.max(...ev.map((e) => e.q)), w = 100 / ev.length;
-  return `<svg viewBox="0 0 100 40" style="width:100%;height:150px" preserveAspectRatio="none" role="img" aria-label="Évolution des implantations">${
-    ev.map((e, i) => `<rect x="${i * w + w * 0.15}" y="${38 - e.q / max * 34}" width="${w * 0.7}" height="${e.q / max * 34}" fill="var(--pri)"><title>${e.d} : ${e.q}</title></rect>`).join('')}</svg>
-    <div class="live">${ev[0].d} → ${ev.at(-1).d} · max ${max}/jour</div>`;
+  // Série complète des 30 derniers jours (les jours sans implantation comptent 0), une barre par jour.
+  const par = new Map(ev.map((e) => [e.d, e.q])), jours = [];
+  for (let i = 29; i >= 0; i--) { const j = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10); jours.push({ d: j, q: par.get(j) || 0 }); }
+  const total = jours.reduce((a, j) => a + j.q, 0), max = Math.max(...jours.map((j) => j.q), 1);
+  if (!total) return '<p class="live">Aucune implantation sur 30 jours.</p>';
+  return `<div class="evol" role="img" aria-label="Implantations par jour sur 30 jours : ${total} au total, maximum ${max} par jour">${
+    jours.map((j) => `<i class="${j.q ? '' : 'zero'}" style="height:${Math.max(j.q / max * 100, 3)}%" title="${j.d} : ${j.q}"></i>`).join('')}</div>
+    <p class="live evol-pied"><span>${jours[0].d.slice(5)}</span><span>Total ${total} · max ${max} par jour</span><span>${jours.at(-1).d.slice(5)}</span></p>`;
 }
 
 // ---------- Notifications push (arriere-plan) ----------
@@ -214,30 +263,64 @@ async function renderPush() {
 }
 
 // ---------- Pages ----------
-const PAGES = {
-  async dashboard() {
-    const d = await api('/dashboard');
-    const o = d.odoo, ind = d.indicateurs;
-    const heure = new Date(d.synchro).toLocaleTimeString('fr-FR');
-    return `
-    <section class="bilan" aria-label="Bilan des stocks">
-      <div class="terme ${o ? '' : 'absent'}"><span class="n">${o ? o.disponible : '—'}</span><span class="l">${ico('database')}en stock Odoo</span>
-        <span class="s">${o ? `Référence ${o.reference} au ${esc(o.date_releve)}, +${o.entrees} −${o.sorties} depuis` : 'Aucune référence : saisissez le stock Odoo.'}</span></div>
-      <span class="op" aria-hidden="true">+</span>
-      <div class="terme"><span class="n">${d.terrain.total}</span><span class="l">${ico('building')}chez les prestataires</span>
-        <span class="s">${d.terrain.critiques ? `${d.terrain.critiques} en stock critique` : 'Aucun stock critique'}</span></div>
-      <span class="op" aria-hidden="true">=</span>
-      <div class="terme total ${d.total.valeur == null ? 'absent' : ''}"><span class="n">${d.total.valeur ?? '—'}</span><span class="l">${ico('layers')}stock total</span>
-        <span class="s">${d.total.valeur == null ? 'Non additionné : voir ci-dessous' : 'Odoo et terrain sont distincts'}</span></div>
-    </section>
+// Histogramme vertical : une colonne par prestataire, colorée selon son état ; les seuils sont des lignes pointillées communes.
+function barres(stocks, seuils) {
+  const max = Math.max(seuils.vigilance * 1.6, ...stocks.map((s) => s.stock), 1), haut = Math.ceil(max / 50) * 50;
+  const pos = (v) => Math.min(100, Math.max(0, v / haut * 100));
+  const graduations = [0, 0.25, 0.5, 0.75, 1].map((k) => `<span style="bottom:${k * 100}%">${Math.round(haut * k)}</span>`).join('');
+  const anime = jaugesAnimees ? '' : ' anime'; jaugesAnimees = true;
+  return `<div class="barres${anime}" role="group" aria-label="Stock par prestataire, avec les seuils critique (${seuils.critique}) et vigilance (${seuils.vigilance})">
+    <div class="plan"><div class="graduations" aria-hidden="true">${graduations}</div>
+      <i class="seuil crit" style="bottom:${pos(seuils.critique)}%"><b>${seuils.critique}</b></i><i class="seuil vig" style="bottom:${pos(seuils.vigilance)}%"><b>${seuils.vigilance}</b></i>
+      <div class="cols">${stocks.map((s) => `<div class="col etat-${s.etat}" title="${esc(s.nom)} : ${s.stock} poteaux, ${ETAT_TXT[s.etat]}"><span class="v">${s.stock}</span><i style="height:${pos(Math.max(s.stock, 0))}%"></i></div>`).join('')}</div></div>
+    <div class="noms">${stocks.map((s) => `<span title="${esc(s.nom)}">${esc(s.nom)}</span>`).join('')}</div>
+    <p class="live legende-b"><span class="pt etat-CONFORME"></span>Conforme <span class="pt etat-VIGILANCE"></span>Vigilance (jusqu'à ${seuils.vigilance}) <span class="pt etat-CRITIQUE"></span>Critique (jusqu'à ${seuils.critique})</p></div>`;
+}
+// Anneau des états : part des prestataires conformes / en vigilance / critiques.
+function anneau(stocks) {
+  const n = stocks.length, c = (e) => stocks.filter((s) => s.etat === e).length;
+  const ok = c('CONFORME'), vig = c('VIGILANCE'), crit = n - ok - vig;
+  const a = n ? ok / n * 100 : 0, b = n ? (ok + vig) / n * 100 : 0;
+  return `<div class="anneau" role="img" aria-label="${ok} prestataire(s) conforme(s) sur ${n}, ${vig} en vigilance, ${crit} critique(s)" style="--a:${a}%;--b:${b}%"><div><b>${ok}<small>/${n}</small></b><span>conformes</span></div></div>
+    <ul class="legende"><li class="etat-CONFORME"><i></i>Conforme<b>${ok}</b></li><li class="etat-VIGILANCE"><i></i>Vigilance<b>${vig}</b></li><li class="etat-CRITIQUE"><i></i>Critique<b>${crit}</b></li></ul>`;
+}
+const ICONE_OPERATION = { IMPLANTATION: 'pin', RAVITAILLEMENT: 'truck', TRANSFERT: 'swap', PRET: 'undo', RETOUR_PRET: 'undo', MAJ_ODOO: 'refresh', REGUL_TERRAIN: 'sliders', REGUL_ODOO: 'sliders', CONTREPASSATION: 'x', STOCK_INITIAL: 'package' };
+
+const PAGES_DASHBOARD = async () => {
+  const d = await api('/dashboard');
+  const o = d.odoo, ind = d.indicateurs, critiques = d.stocks.filter((s) => s.etat === 'CRITIQUE' || s.etat === 'ANOMALIE');
+  const kpi = (cls, titre, valeur, pied, vers, icone = 'arrow-up-right') => `<article class="kpi ${cls}"><header><h3>${titre}</h3><button class="rond" data-go="${vers}" aria-label="Ouvrir : ${titre}">${ico(icone)}</button></header><p class="chiffre">${valeur}</p><p class="pied">${pied}</p></article>`;
+  const alertes = critiques.length
+    ? `<ul class="liste-al">${critiques.slice(0, 5).map((s) => `<li class="etat-${s.etat}"><span class="pt"></span><div><b>${esc(s.nom)}</b><small>${s.stock} poteau${s.stock > 1 ? 'x' : ''} restant${s.stock > 1 ? 's' : ''}</small></div>${tagEtat(s.etat)}</li>`).join('')}</ul>
+       ${me.droits.includes('ravitaillement') ? `<button class="pri large" data-go="ravitaillements">${ico('truck')}Planifier un ravitaillement</button>` : ''}`
+    : `<p class="vide-ok">${ico('check')}<span>Aucun stock critique.<small>Tous les prestataires sont au-dessus du seuil de ${d.seuils.critique} poteaux.</small></span></p>`;
+  const operations = d.dernieres.slice(0, 6).map((x) => `<li><span class="tuile">${ico(ICONE_OPERATION[x.type] || 'file')}</span>
+      <div><b>${esc(TYPES[x.type] || x.type)}</b><small>${x.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join(' · ') || '—'}</small><small>${esc(x.date_op)} · ${esc(x.user_nom || '')}</small></div>
+      <span class="tag ${x.statut}">${x.statut === 'ANNULE' ? 'Annulée' : 'Valide'}</span></li>`).join('');
+  const activite = [['pin', 'implantés aujourd\'hui', ind.aujourdhui], ['calendar', 'cette semaine', ind.semaine], ['calendar', 'ce mois', ind.mois],
+    ['check', 'posés au total', d.terrain.implantations], ['truck', 'ravitaillés au total', d.terrain.ravitaillements], ['swap', 'transferts', d.terrain.transferts]]
+    .map(([i, l, v]) => `<div class="mini"><span class="tuile">${ico(i)}</span><b>${v}</b><small>${l}</small></div>`).join('');
+  return `<div class="kpis">
+      ${kpi('kpi-pri', 'Stock total', d.total.valeur ?? '—', d.total.valeur == null ? 'À additionner : voir Paramètres' : `${ico('trending-up')}Odoo + prestataires`, 'stocks')}
+      ${kpi('', 'Stock Odoo', o ? o.disponible : '—', o ? `Référence ${o.reference} au ${esc(o.date_releve)}` : 'Aucune référence saisie', 'odoo')}
+      ${kpi('', 'Chez les prestataires', d.terrain.total, `${d.stocks.length} prestataire${d.stocks.length > 1 ? 's' : ''} suivis`, 'stocks')}
+      ${kpi(critiques.length ? 'kpi-alerte' : '', 'Stocks critiques', d.terrain.critiques, critiques.length ? 'À ravitailler en priorité' : 'Tout est conforme', 'alertes')}
+    </div>
     ${d.total.avertissement ? `<div class="warn">${esc(d.total.avertissement)}</div>` : ''}
-    <section class="jauges"><h2>Stock par prestataire</h2>${jauges(d.stocks, d.seuils)}</section>
-    <dl class="faits">${[['pin', 'implantés aujourd\'hui', ind.aujourdhui], ['calendar', 'cette semaine', ind.semaine], ['calendar', 'ce mois', ind.mois], ['check', 'posés au total', d.terrain.implantations],
-      ['truck', 'ravitaillés au total', d.terrain.ravitaillements], ['swap', 'transferts', d.terrain.transferts], ['undo', 'prêts en cours', ind.prets_en_cours], ['undo', 'à restituer', ind.reste_a_restituer]]
-      .map(([i, l, v]) => `<div><dd>${v}</dd><dt>${ico(i)}${l}</dt></div>`).join('')}</dl>
-    <div class="grid2"><section><h2>Implantations des 30 derniers jours</h2>${evolution(d.evolution)}</section>
-      <section><h2>Dernières opérations</h2>${table(['Date', 'Opération', 'Détail'], d.dernieres.slice(0, 6).map((o) => [esc(o.date_op), esc(TYPES[o.type] || o.type) + (o.statut === 'ANNULE' ? ' (annulée)' : ''), o.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join(', ') || '—']), 'Aucune opération.')}<p class="live">Synchronisé à ${heure}</p></section></div>`;
-  },
+    <div class="dash">
+      <section class="carte c-graph"><header><h3>${ico('gauge')}Stock par prestataire</h3></header>${barres(d.stocks, d.seuils)}</section>
+      <section class="carte c-alertes"><header><h3>${ico('bell')}Alertes de stock</h3><button data-go="alertes">Tout voir</button></header>${alertes}</section>
+      <section class="carte c-ops"><header><h3>${ico('history')}Dernières opérations</h3><button data-go="historique">Historique</button></header>${operations ? `<ul class="liste-ops">${operations}</ul>` : '<p class="live">Aucune opération pour l\'instant.</p>'}</section>
+      <section class="carte c-evol"><header><h3>${ico('chart')}Implantations, 30 jours</h3></header>${evolution(d.evolution)}</section>
+      <section class="carte c-etats"><header><h3>${ico('layers')}États des stocks</h3></header>${anneau(d.stocks)}</section>
+      <section class="carte sombre c-prets"><header><h3>${ico('undo')}Prêts en cours</h3><button class="rond clair" data-go="prets" aria-label="Ouvrir les prêts">${ico('arrow-up-right')}</button></header>
+        <p class="chiffre">${ind.prets_en_cours}</p><p class="pied">${ind.reste_a_restituer} poteau${ind.reste_a_restituer > 1 ? 'x' : ''} à restituer</p><div class="vague" aria-hidden="true"></div></section>
+      <section class="carte c-activite"><header><h3>${ico('calendar')}Activité</h3></header><div class="minis">${activite}</div></section>
+    </div>`;
+};
+
+const PAGES = {
+  async dashboard() { return PAGES_DASHBOARD(); },
 
   async stocks() {
     const s = await api('/stocks');
@@ -370,12 +453,13 @@ const PAGES = {
   },
 
   async historique(el) {
+    const q0 = cache.hq || ''; delete cache.hq; // recherche lancée depuis la barre du haut
     const [pr, us] = await Promise.all([api('/prestataires'), me.droits.includes('super') ? api('/utilisateurs') : []]);
     el.innerHTML = `<form class="filters" id="hf"><input type="date" name="from" title="Du"><input type="date" name="to" title="Au">
       <select name="prestataire_id"><option value="">Tous prestataires</option>${prestOptions(pr)}</select>
       <select name="type"><option value="">Tous types</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       ${us.length ? `<select name="user_id"><option value="">Tous utilisateurs</option>${us.map((u) => `<option value="${u.id}">${esc(u.nom)}</option>`).join('')}</select>` : ''}
-      <input name="q" placeholder="Référence / commentaire / n°"></form><div id="hl"></div>
+      <input name="q" placeholder="Prestataire, référence, commentaire, n°" value="${esc(q0)}"></form><div id="hl"></div>
       ${me.droits.includes('admin') ? '<p><a href="/api/export/historique.csv">Exporter en CSV</a></p>' : ''}`;
     const load = async () => { const p = new URLSearchParams([...new FormData($('#hf'))].filter(([, v]) => v)); $('#hl').innerHTML = histTable(await api('/historique?' + p), true); bindCancel(); };
     $('#hf').oninput = load; await load();
@@ -599,12 +683,12 @@ async function simpleForm(el, titre, endpoint, fields, droit, bouton) {
 }
 
 async function showPage(silent) {
-  const m = MENU.find((x) => x[0] === page); $('#titre').innerHTML = m ? avec(ICONE_MENU[m[0]], m[1]) : '';
   const box = $('#page'); if (!box) return;
+  if (!silent) entetePage();
   try {
     const out = await PAGES[page](box);
     if (typeof out === 'string') {
-      box.innerHTML = out;
+      box.innerHTML = out; liensInternes(box);
       if (page === 'historique') bindCancel();
     }
   } catch (e) { if (!silent) box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
