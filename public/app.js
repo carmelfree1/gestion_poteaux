@@ -601,6 +601,18 @@ function histTable(ops, withActions) {
   // Pour chaque opération remplacée par une modification, on retrouve sa correction (même op_origine, pas la contrepassation elle-même) et son ancienne valeur.
   const correctionDe = (id) => ops.find((x) => x.op_origine === id && x.type !== 'CONTREPASSATION');
   const ancienneValeur = (o) => { const orig = ops.find((x) => x.id === o.op_origine); return orig ? new Map(orig.lignes.map((l) => [`${l.scope}:${l.prestataire_id ?? ''}`, l.delta])) : null; };
+  const cleLigne = (l) => `${l.scope}:${l.prestataire_id ?? ''}`;
+  // La correction et son annulation technique s'appliquent dans un ordre choisi pour ne jamais passer un stock sous zéro (parfois la correction d'abord,
+  // parfois l'annulation d'abord) : l'avant/après de CHACUNE prise seule n'est donc qu'une étape intermédiaire, pas le vrai résultat de la modification.
+  // On calcule ici le vrai avant → après global (avant de la première étape exécutée → après de la seconde), pour ne jamais donner l'impression que le
+  // stock « augmente » alors que son solde net a bien pris la nouvelle valeur.
+  const avantApresGlobal = (o) => {
+    const paire = ops.find((x) => x.op_origine === o.op_origine && x.type === 'CONTREPASSATION' && x.id !== o.id);
+    if (!paire) return null;
+    const [premiere, seconde] = o.id < paire.id ? [o, paire] : [paire, o];
+    const avantMap = new Map(premiere.lignes.map((l) => [cleLigne(l), l.avant])), apresMap = new Map(seconde.lignes.map((l) => [cleLigne(l), l.apres]));
+    return o.lignes.map((l) => `${avantMap.get(cleLigne(l)) ?? l.avant} → ${apresMap.get(cleLigne(l)) ?? l.apres}`).join('<br>') || '—';
+  };
   return table(['N°', 'Date', 'Type', 'Détail', 'Avant → Après', 'Utilisateur', 'Statut', 'Commentaire', ''],
     ops.map((o) => {
       const technique = o.type === 'CONTREPASSATION' && RE_CONTREPASSATION_MODIF.test(o.commentaire || '');
@@ -612,7 +624,7 @@ function histTable(ops, withActions) {
           const anc = avant?.get(`${l.scope}:${l.prestataire_id ?? ''}`);
           return `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}${anc !== undefined && anc !== l.delta ? ` <small>(était ${anc > 0 ? '+' : ''}${anc})</small>` : ''}`;
         }).join('<br>') || '—',
-        o.lignes.map((l) => `${l.avant} → ${l.apres}`).join('<br>') || '—', esc(o.user_nom || ''), `<span class="tag ${o.statut}">${o.statut}</span>`,
+        (corrige && avantApresGlobal(o)) || o.lignes.map((l) => `${l.avant} → ${l.apres}`).join('<br>') || '—', esc(o.user_nom || ''), `<span class="tag ${o.statut}">${o.statut}</span>`,
         (corrige ? `<b>Enregistrement modifié</b><br>` : '') + esc(technique ? '' : o.commentaire || '')
           + (corrige ? `<small>Remplace l'opération n°${o.op_origine}</small>` : technique ? `<small>Annule temporairement n°${RE_CONTREPASSATION_MODIF.exec(o.commentaire)[1]} avant sa correction</small>` : remplaceePar ? `<br><small>Remplacée par la correction n°${remplaceePar.id}</small>` : ''),
         [modifiable(o) ? `<button data-m="${o.id}">Modifier</button>` : '', annulable(o) ? `<button class="del" data-c="${o.id}">Annuler</button>` : ''].join(' ')];
