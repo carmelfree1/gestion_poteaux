@@ -161,6 +161,28 @@ function formulaire(def) {
   };
 }
 
+// ---------- Attribution d'une demande : crédite le stock du prestataire bénéficiaire, jamais plus que le reste à attribuer ----------
+function attribuerMobile(d) {
+  return new Promise((resolve) => {
+    feuille(`<h2>Attribuer · ${esc(d.ref)}</h2><p class="m-note">${esc(d.superviseur)} → ${esc(d.prestataire)} · demandé ${d.quantite_demandee} · déjà attribué ${d.attribue} · reste ${d.reste}</p>
+      <div class="m-champ"><label for="m-atq">Quantité à attribuer (maximum ${d.reste})</label><input id="m-atq" type="number" inputmode="numeric" min="1" max="${d.reste}" step="1"></div>
+      <div class="m-champ"><label for="m-atc">Commentaire (facultatif)</label><input id="m-atc"></div>
+      <p class="m-err" id="m-aterr" role="alert"></p>
+      <div class="m-duo"><button class="m-bouton" id="m-atnon">Annuler</button><button class="m-bouton pri" id="m-atoui">Attribuer</button></div>`, (p, fermer) => {
+      p.querySelector('#m-atnon').onclick = () => { fermer(); resolve(); };
+      p.querySelector('#m-atoui').onclick = async () => {
+        const q = parseInt(p.querySelector('#m-atq').value, 10);
+        if (!(q > 0) || q > d.reste) { p.querySelector('#m-aterr').textContent = `Saisissez une quantité entre 1 et ${d.reste}.`; vibrer([30, 40, 30]); return; }
+        const bt = p.querySelector('#m-atoui'); bt.disabled = true;
+        try {
+          const r = await C.api(`/demandes/${d.id}/attribuer`, { method: 'POST', body: { quantite: q, date: C.today(), commentaire: p.querySelector('#m-atc').value, cle: C.uuid() } });
+          vibrer(40); C.toast(`Attribution ${r.ref} enregistrée.`); fermer(); afficher(true); resolve();
+        } catch (er) { bt.disabled = false; p.querySelector('#m-aterr').textContent = er.message; vibrer([30, 40, 30]); }
+      };
+    });
+  });
+}
+
 // ---------- Modification d'un enregistrement (compte administrateur désigné uniquement) ----------
 // L'original reste dans l'historique (annulé par contrepassation) ; la version corrigée est créée et tracée avec le motif.
 async function modifierMobile(o) {
@@ -258,6 +280,7 @@ const VUES = {
   async saisie() {
     const tuiles = [['implantation', 'pin', 'Implantation', 'Poteaux posés aujourd\'hui', 'implantation'], ['ravitaillement', 'truck', 'Ravitaillement', 'Livraison à un prestataire', 'ravitaillement'],
       ['transfert', 'swap', 'Transfert', 'Entre deux prestataires', 'transfert'], ['pret', 'undo', 'Prêt', 'Poteaux prêtés à un superviseur', 'pret'],
+      ['demande', 'send', 'Demande', 'Attribution à un prestataire, sans retour', 'pret'],
       ['retour', 'rotate', 'Retour de prêt', 'Restitution physique', 'retour'], ['import_impl', 'file', 'Import Excel', 'Implantations depuis un fichier', 'implantation'], ['odoo', 'refresh', 'Stock Odoo', 'Nouvelle référence', 'odoo_ref']].filter((t) => droit(t[4]));
     return {
       titre: 'Saisie',
@@ -298,6 +321,14 @@ const VUES = {
         apercu: (v) => (v.source === 'ODOO' && n(v) && odooDispo != null ? { alerte: n(v) > odooDispo, html: `Odoo : ${odooDispo} → <b>${odooDispo - n(v)}</b>` } : null),
         corps: (v) => ({ date: v.date, beneficiaire: v.beneficiaire, activite: v.activite, source: v.source, quantite: n(v), commentaire: v.commentaire }),
         resume: (v) => [`<b>${n(v)}</b> poteaux prêtés à ${esc(v.beneficiaire)}`, v.source === 'ODOO' ? 'Déduit du stock Odoo' : 'Hors stocks suivis'] }),
+      demande: () => ({ titre: 'Demande de poteaux', endpoint: () => '/demandes', succes: 'Demande enregistrée.',
+        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'prestataire_id', type: 'select', label: 'Prestataire bénéficiaire', options: opts, valeur: presta },
+          { nom: 'superviseur', type: 'texte', label: 'Superviseur demandeur', requis: true }, { nom: 'motif', type: 'texte', label: 'Motif (facultatif)' },
+          { nom: 'quantite', type: 'quantite', label: 'Quantité demandée' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
+        valider: (v) => (!v.prestataire_id ? 'Choisissez un prestataire.' : !v.superviseur?.trim() ? 'Indiquez le superviseur.' : posQ(v)),
+        apercu: () => ({ html: 'Aucun effet sur le stock tant que la demande n\'est pas attribuée.' }),
+        corps: (v) => ({ date: v.date, prestataire_id: Number(v.prestataire_id), superviseur: v.superviseur, motif: v.motif, quantite: n(v), commentaire: v.commentaire }),
+        resume: (v) => [`<b>${n(v)}</b> poteaux demandés`, `Pour ${esc(nomDe(v.prestataire_id))}`, `Superviseur : ${esc(v.superviseur)}`] }),
     };
     if (type === 'retour') {
       const prets = (await C.api('/prets')).filter((p) => p.statut === 'EN COURS');
@@ -350,7 +381,7 @@ const VUES = {
   },
 
   async plus() {
-    const rows = [['historique', 'history', 'Historique', null], ['prets', 'undo', 'Prêts et restitutions', null], ['odoo', 'refresh', 'Stock Odoo', null], ['parametres', 'sliders', 'Paramètres', 'admin'], ['import', 'database', 'Import Excel', 'admin'], ['super', 'shield', 'Super administration', 'super'], ['compte', 'user', 'Mon compte', null]]
+    const rows = [['historique', 'history', 'Historique', null], ['prets', 'undo', 'Prêts et restitutions', null], ['demandes', 'send', 'Demandes et attributions', null], ['odoo', 'refresh', 'Stock Odoo', null], ['parametres', 'sliders', 'Paramètres', 'admin'], ['import', 'database', 'Import Excel', 'admin'], ['super', 'shield', 'Super administration', 'super'], ['compte', 'user', 'Mon compte', null]]
       .filter((r) => !r[3] || droit(r[3]));
     return {
       titre: 'Plus',
@@ -392,6 +423,26 @@ const VUES = {
           <div class="m-pret-n"><span>${p.restitue} / ${p.quantite} restitués</span><b>${p.statut === 'EN COURS' ? `reste ${p.reste}` : esc(p.statut)}</b></div>
           ${p.statut === 'EN COURS' && droit('retour') ? `<button class="m-bouton" data-r="${p.id}">${ico('rotate')}Restituer</button>` : ''}</li>`).join('')}</ul>${prets.length ? '' : vide('Aucun prêt enregistré.')}`,
       lier(z) { z.querySelector('#m-np')?.addEventListener('click', () => ouvrir('form', { type: 'pret' })); z.querySelector('#m-nr')?.addEventListener('click', () => ouvrir('form', { type: 'retour' })); z.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => ouvrir('form', { type: 'retour', pret: b.dataset.r }))); },
+    };
+  },
+
+  async demandes({ superviseur = '' } = {}) {
+    const [demandes, superviseurs] = await Promise.all([C.api('/demandes' + (superviseur ? '?superviseur=' + encodeURIComponent(superviseur) : '')), C.api('/superviseurs')]);
+    const STATUT_TXT = { EN_ATTENTE: 'En attente', PARTIELLE: 'Partielle', EXECUTEE: 'Exécutée', ANNULEE: 'Annulée' };
+    return {
+      titre: 'Demandes',
+      html: `${droit('pret') ? `<button class="m-bouton pri grand" id="m-nd">${ico('plus')}Nouvelle demande</button>` : ''}
+        <select id="m-fsup" aria-label="Superviseur"><option value="">Tous les superviseurs</option>${superviseurs.map((s) => `<option ${s === superviseur ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+        <ul class="m-liste">${demandes.map((d) => `<li class="m-pret ${['EXECUTEE', 'ANNULEE'].includes(d.statut) ? 'clos' : ''}"><div class="m-pret-t"><b>${esc(d.ref)} · ${esc(d.superviseur)}</b><span>${esc(d.prestataire)} · ${esc(d.date_demande)}${d.motif ? ' · ' + esc(d.motif) : ''}</span></div>
+          <div class="m-barre-p"><i style="width:${d.quantite_demandee ? d.attribue / d.quantite_demandee * 100 : 0}%"></i></div>
+          <div class="m-pret-n"><span>${d.attribue} / ${d.quantite_demandee} attribués</span><b>${STATUT_TXT[d.statut]}</b></div>
+          ${d.attributions.length ? `<p class="m-note">Attributions : ${d.attributions.map((a) => esc(a.ref)).join(', ')}</p>` : ''}
+          ${droit('pret') && !['EXECUTEE', 'ANNULEE'].includes(d.statut) ? `<button class="m-bouton" data-attr="${d.id}">${ico('send')}Attribuer (reste ${d.reste})</button>` : ''}</li>`).join('')}</ul>${demandes.length ? '' : vide('Aucune demande pour ce filtre.')}`,
+      lier(z) {
+        z.querySelector('#m-nd')?.addEventListener('click', () => ouvrir('form', { type: 'demande' }));
+        z.querySelector('#m-fsup').addEventListener('change', (e) => { etat.pile[etat.pile.length - 1].params = { superviseur: e.target.value }; afficher(); });
+        z.querySelectorAll('[data-attr]').forEach((b) => (b.onclick = () => attribuerMobile(demandes.find((d) => d.id === Number(b.dataset.attr))).catch((er) => C.toast(er.message))));
+      },
     };
   },
 

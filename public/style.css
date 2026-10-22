@@ -369,3 +369,6 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 .shell td .rond[data-sens="1"]{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--bord))}
 .shell td .rond[data-sens="-1"]{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--bord))}
 .shell td .rond .i{width:16px;height:16px}
+
+/* Demandes et attributions : référence d'attribution cliquable dans le tableau. */
+.shell .lien-att{padding:2px 8px;border:1px solid var(--pri);border-radius:999px;background:transparent;color:var(--pri);font-size:12px}

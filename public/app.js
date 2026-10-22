@@ -1,5 +1,5 @@
 import { ico, avec, demarrerDecoration } from './icons.js';
-const ICONE_MENU = { dashboard: 'dashboard', stocks: 'package', odoo: 'refresh', implantations: 'pin', ravitaillements: 'truck', transferts: 'swap', prets: 'undo', alertes: 'bell', historique: 'history', admin: 'sliders', import: 'database', super: 'shield' };
+const ICONE_MENU = { dashboard: 'dashboard', stocks: 'package', odoo: 'refresh', implantations: 'pin', ravitaillements: 'truck', transferts: 'swap', prets: 'undo', demandes: 'send', alertes: 'bell', historique: 'history', admin: 'sliders', import: 'database', super: 'shield' };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -59,7 +59,7 @@ function refreshPage() { clearTimeout(timer); timer = setTimeout(() => { if (me)
 const MENU = [
   ['dashboard', 'Tableau de bord'], ['stocks', 'Stocks prestataires'], ['odoo', 'Mise à jour du stock Odoo', 'odoo_ref'],
   ['implantations', 'Implantations journalières', 'implantation'], ['ravitaillements', 'Ravitaillements', 'ravitaillement'],
-  ['transferts', 'Transferts', 'transfert'], ['prets', 'Prêts et restitutions'], ['alertes', 'Alertes'],
+  ['transferts', 'Transferts', 'transfert'], ['prets', 'Prêts et restitutions'], ['demandes', 'Demandes et attributions'], ['alertes', 'Alertes'],
   ['historique', 'Historique'], ['admin', 'Paramètres', 'admin'], ['import', 'Import Excel', 'admin'], ['super', 'Super administration', 'super'],
 ];
 // ---------- Version téléphone ----------
@@ -88,11 +88,12 @@ async function monterMobile() {
 matchMedia('(max-width: 820px)').addEventListener('change', () => { try { if (localStorage.getItem('vue')) return; } catch {} if (me) location.reload(); });
 
 // Menu principal (groupe « Menu ») ; le reste forme le groupe « Général ».
-const GROUPE_MENU = ['dashboard', 'stocks', 'odoo', 'implantations', 'ravitaillements', 'transferts', 'prets', 'alertes', 'historique'];
+const GROUPE_MENU = ['dashboard', 'stocks', 'odoo', 'implantations', 'ravitaillements', 'transferts', 'prets', 'demandes', 'alertes', 'historique'];
 const SOUS_TITRE = {
   dashboard: 'Vue d\'ensemble des stocks de poteaux, en direct.', stocks: 'Stock disponible chez chaque prestataire.', odoo: 'Référence du stock Odoo et son historique.',
   implantations: 'Les poteaux posés sont déduits du stock du prestataire.', ravitaillements: 'Livraisons de poteaux aux prestataires.', transferts: 'Mouvements de poteaux entre prestataires.',
-  prets: 'Prêts aux superviseurs et restitutions.', alertes: 'Alertes de stock critique et notifications.', historique: 'Journal complet et immuable des opérations.',
+  prets: 'Prêts aux superviseurs et restitutions.', demandes: 'Demandes des superviseurs et attributions de poteaux aux prestataires (sans retour).',
+  alertes: 'Alertes de stock critique et notifications.', historique: 'Journal complet et immuable des opérations.',
   admin: 'Seuils d\'alerte et paramètres.', import: 'Importer des classeurs Excel.', super: 'Comptes, prestataires et audit.',
 };
 const initiales = (nom) => String(nom || '').split(/\s+/).filter(Boolean).slice(0, 2).map((m) => m[0]).join('').toUpperCase() || '?';
@@ -447,6 +448,56 @@ const PAGES = {
     }));
   },
 
+  async demandes(el) {
+    const [st, demandesAll, superviseurs] = await Promise.all([api('/stocks'), api('/demandes'), api('/superviseurs')]);
+    const filtres = cache.demFiltres || {};
+    const peutDemander = me.droits.includes('pret'), peutAttribuer = peutDemander;
+    el.innerHTML = (peutDemander ? `<form class="form" id="df"><h3>Nouvelle demande</h3>
+      <div class="row"><div><label>Date</label><input name="date" type="date" value="${today()}" required></div><div><label>Prestataire bénéficiaire</label><select name="prestataire_id" required><option value="">— choisir —</option>${prestOptions(st)}</select></div></div>
+      <label>Superviseur demandeur</label><input name="superviseur" list="sup-liste" required placeholder="Nom du superviseur"><datalist id="sup-liste">${superviseurs.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+      <label>Motif</label><input name="motif" maxlength="200" placeholder="Ex. chantier, remplacement de poteaux…">
+      <label>Quantité demandée</label><input name="quantite" type="number" min="1" step="1" required>
+      <label>Commentaire (facultatif)</label><input name="commentaire">
+      <p class="err" id="de"></p><button class="pri">Enregistrer la demande</button></form><br>` : '')
+      + `<form class="filters" id="dff"><select name="superviseur"><option value="">Tous les superviseurs</option>${superviseurs.map((s) => `<option ${s === filtres.superviseur ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+      <select name="prestataire_id"><option value="">Tous prestataires</option>${prestOptions(st, filtres.prestataire_id)}</select>
+      <select name="statut"><option value="">Tous statuts</option>${['EN_ATTENTE', 'PARTIELLE', 'EXECUTEE', 'ANNULEE'].map((s) => `<option ${s === filtres.statut ? 'selected' : ''}>${s}</option>`).join('')}</select></form>
+      <div id="dl"></div>`;
+    const f = $('#df');
+    if (f) {
+      let cle = uuid();
+      f.onsubmit = async (e) => {
+        e.preventDefault(); $('#de').textContent = '';
+        const b = Object.fromEntries(new FormData(f)); b.quantite = Number(b.quantite); b.cle = cle;
+        if (!confirm(`Enregistrer la demande de ${b.quantite} poteau(x) pour ${f.superviseur.value} ?`)) return;
+        try { await api('/demandes', { method: 'POST', body: b }); toast('Demande enregistrée.'); cle = uuid(); PAGES.demandes(el); }
+        catch (er) { $('#de').textContent = er.message; }
+      };
+    }
+    const charger = async () => {
+      const p = new URLSearchParams([...new FormData($('#dff'))].filter(([, v]) => v));
+      cache.demFiltres = Object.fromEntries(p);
+      const demandes = await api('/demandes?' + p);
+      $('#dl').innerHTML = table(['Référence', 'Date', 'Superviseur', 'Prestataire', 'Motif', 'Demandé', 'Attribué', 'Reste', 'Statut', 'Attributions', 'Actions'],
+        demandes.map((d) => [d.ref, d.date_demande, esc(d.superviseur), esc(d.prestataire), esc(d.motif || ''), d.quantite_demandee, d.attribue, `<b>${d.reste}</b>`,
+          `<span class="tag ${{ EN_ATTENTE: 'VIGILANCE', PARTIELLE: 'VIGILANCE', EXECUTEE: 'CONFORME', ANNULEE: 'ANNULE' }[d.statut]}">${{ EN_ATTENTE: 'En attente', PARTIELLE: 'Partielle', EXECUTEE: 'Exécutée', ANNULEE: 'Annulée' }[d.statut]}</span>`,
+          d.attributions.map((a) => `<button class="lien-att" data-att="${a.id}">${esc(a.ref)}</button>`).join(' ') || '—',
+          [peutAttribuer && !['EXECUTEE', 'ANNULEE'].includes(d.statut) ? `<button data-attribuer="${d.id}">Attribuer</button>` : '',
+            peutAttribuer && d.statut === 'EN_ATTENTE' ? `<button class="del" data-annuler-dem="${d.id}">Annuler</button>` : ''].join(' ')]),
+        'Aucune demande pour ces filtres.');
+      const parDemande = new Map(demandes.map((d) => [d.id, d]));
+      $('#dl').querySelectorAll('[data-attribuer]').forEach((b) => (b.onclick = () => attribuerDemande(parDemande.get(Number(b.dataset.attribuer))).catch((er) => toast(er.message))));
+      $('#dl').querySelectorAll('[data-annuler-dem]').forEach((b) => (b.onclick = async () => {
+        const motif = prompt('Motif de l\'annulation (obligatoire) :'); if (!motif) return;
+        try { await api(`/demandes/${b.dataset.annulerDem}/annuler`, { method: 'POST', body: { motif } }); toast('Demande annulée.'); charger(); } catch (er) { toast(er.message); }
+      }));
+      $('#dl').querySelectorAll('[data-att]').forEach((b) => (b.onclick = () => {
+        const d = demandes.find((x) => x.attributions.some((a) => a.id === Number(b.dataset.att))), a = d.attributions.find((x) => x.id === Number(b.dataset.att));
+        alert(`Attribution ${a.ref}\nDemande d'origine : ${d.ref}\nSuperviseur : ${d.superviseur}\nPrestataire : ${d.prestataire}\nMotif de la demande : ${d.motif || '—'}\nQuantité demandée : ${d.quantite_demandee}\nQuantité de cette attribution : ${a.quantite}\nDate : ${a.date_op}${a.statut === 'ANNULE' ? '\n(attribution annulée)' : ''}`);
+      }));
+    };
+    $('#dff').oninput = charger; await charger();
+  },
   async alertes(el) {
     const a = await api('/alertes');
     el.innerHTML = `<div class="card" id="pushbox" style="margin-bottom:14px"></div>`
@@ -643,6 +694,30 @@ function bindCancel() {
     try { await api(`/operations/${b.dataset.c}/annuler`, { method: 'POST', body: { motif } }); toast('Opération annulée par contrepassation.'); } catch (er) { toast(er.message); }
   }));
   document.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => modifierOperation(opsVues.get(Number(b.dataset.m))).catch((er) => toast(er.message))));
+}
+
+// Fenêtre d'attribution : crédite le stock du prestataire bénéficiaire de la demande (comme un ravitaillement), jamais plus que le reste à attribuer.
+function attribuerDemande(d) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dlg-mod';
+    dlg.innerHTML = `<form class="form" id="atf"><h3>Attribuer des poteaux · ${esc(d.ref)}</h3>
+      <p class="live">${esc(d.superviseur)} → ${esc(d.prestataire)} · demandé : <b>${d.quantite_demandee}</b> · déjà attribué : <b>${d.attribue}</b> · reste : <b>${d.reste}</b></p>
+      <label>Date</label><input name="date" type="date" value="${today()}" required>
+      <label>Quantité à attribuer (maximum ${d.reste})</label><input name="quantite" type="number" min="1" max="${d.reste}" step="1" required>
+      <label>Commentaire (facultatif)</label><input name="commentaire">
+      <p class="err" id="ate"></p><button class="pri">Attribuer</button></form>`;
+    document.body.append(dlg); dlg.showModal();
+    const fermer = () => { dlg.close(); dlg.remove(); };
+    dlg.addEventListener('cancel', () => resolve());
+    dlg.querySelector('#atf').onsubmit = async (e) => {
+      e.preventDefault(); dlg.querySelector('#ate').textContent = '';
+      const b = Object.fromEntries(new FormData(e.target)), q = Number(b.quantite);
+      if (!confirm(`Attribuer ${q} poteau(x) à ${d.prestataire} pour la demande ${d.ref} ?`)) return;
+      try { const r = await api(`/demandes/${d.id}/attribuer`, { method: 'POST', body: { ...b, quantite: q, cle: uuid() } }); toast(`Attribution ${r.ref} enregistrée.`); fermer(); showPage(true); resolve(); }
+      catch (er) { dlg.querySelector('#ate').textContent = er.message; }
+    };
+  });
 }
 
 // Fenêtre d'ajustement rapide du stock d'un prestataire (+ ou −) : une régularisation simple, avec motif obligatoire, tracée dans l'historique.

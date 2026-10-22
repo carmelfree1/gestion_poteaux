@@ -65,7 +65,7 @@ const BOUTONS = [
 const TITRES = [
   [/^Stock par prestataire/, 'gauge'], [/^Implantations des/, 'chart'], [/^Dernières opérations/, 'history'],
   [/^Notifications sur cet appareil/, 'smartphone'], [/^Seuils/, 'sliders'], [/^Prestataires/, 'building'],
-  [/^Détail des envois/, 'send'], [/^Nouveau (prêt|compte)|^Nouvel/, 'plus'], [/^MISE À JOUR/, 'refresh'],
+  [/^Détail des envois/, 'send'], [/^Nouveau (prêt|compte)|^Nouvelle demande|^Nouvel/, 'plus'], [/^Attribuer /, 'send'], [/^MISE À JOUR/, 'refresh'],
   [/^Historique des références/, 'history'], [/^Prêt/, 'undo'], [/^Implantation journalière/, 'pin'],
   [/^Ravitaillement/, 'truck'], [/^Transfert/, 'swap'],
 ];
