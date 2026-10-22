@@ -359,3 +359,7 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 .evol-pied{display:flex;justify-content:space-between;gap:8px;margin:8px 0 0}
 .shell td button{padding:4px 10px;font-size:13px;white-space:nowrap;box-shadow:none}
 .shell td:last-child{white-space:nowrap}
+
+/* Historique : ligne d'annulation technique (contrepassation créée par une modification) affichée en retrait, pour ne pas la lire comme un vrai mouvement. */
+.shell td .att{color:var(--mut);font-style:italic}
+.shell td .att small{color:var(--mut)}

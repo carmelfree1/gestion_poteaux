@@ -590,16 +590,34 @@ function pageImportExcel(sp, options = {}) {
 // Opérations dont l'enregistrement peut être modifié (réservé au compte administrateur désigné : droit « modifier »).
 const MODIFIABLES = ['IMPLANTATION', 'RAVITAILLEMENT', 'TRANSFERT'];
 const opsVues = new Map();
+// Une modification (bouton « Modifier ») annule l'ancien enregistrement par contrepassation puis crée le nouveau (journal immuable : rien n'est jamais
+// réécrit). Vu en brut, la contrepassation ressemble à un ajout (« +50 ») et peut donner l'impression que l'ancien enregistrement est « complété » au lieu
+// d'être remplacé. On la reconnaît à son commentaire et on l'affiche en retrait, avec un lien explicite vers la correction qui la remplace vraiment.
+const RE_CONTREPASSATION_MODIF = /^Modification de l'opération n°(\d+) : /;
 function histTable(ops, withActions) {
   ops.forEach((o) => opsVues.set(o.id, o));
   const annulable = (o) => withActions && o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && me.droits.length > 0;
   const modifiable = (o) => annulable(o) && me.droits.includes('modifier') && MODIFIABLES.includes(o.type);
+  // Pour chaque opération remplacée par une modification, on retrouve sa correction (même op_origine, pas la contrepassation elle-même) et son ancienne valeur.
+  const correctionDe = (id) => ops.find((x) => x.op_origine === id && x.type !== 'CONTREPASSATION');
+  const ancienneValeur = (o) => { const orig = ops.find((x) => x.id === o.op_origine); return orig ? new Map(orig.lignes.map((l) => [`${l.scope}:${l.prestataire_id ?? ''}`, l.delta])) : null; };
   return table(['N°', 'Date', 'Type', 'Détail', 'Avant → Après', 'Utilisateur', 'Statut', 'Commentaire', ''],
-    ops.map((o) => [o.id, `${esc(o.date_op)}<br><small>${fmtTs(o.ts)}</small>`, esc(TYPES[o.type] || o.type),
-      o.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join('<br>') || '—',
-      o.lignes.map((l) => `${l.avant} → ${l.apres}`).join('<br>') || '—', esc(o.user_nom || ''), `<span class="tag ${o.statut}">${o.statut}</span>`,
-      esc(o.commentaire || '') + (o.op_origine && o.type !== 'CONTREPASSATION' ? `<br><small>Correction de l'opération n°${o.op_origine}</small>` : ''),
-      [modifiable(o) ? `<button data-m="${o.id}">Modifier</button>` : '', annulable(o) ? `<button class="del" data-c="${o.id}">Annuler</button>` : ''].join(' ')]));
+    ops.map((o) => {
+      const technique = o.type === 'CONTREPASSATION' && RE_CONTREPASSATION_MODIF.test(o.commentaire || '');
+      const corrige = o.op_origine && o.type !== 'CONTREPASSATION';
+      const avant = corrige ? ancienneValeur(o) : null;
+      const remplaceePar = !corrige && !technique ? correctionDe(o.id) : null;
+      const ligne = [o.id, `${esc(o.date_op)}<br><small>${fmtTs(o.ts)}</small>`, technique ? '<small>Annulation technique</small>' : esc(TYPES[o.type] || o.type),
+        o.lignes.map((l) => {
+          const anc = avant?.get(`${l.scope}:${l.prestataire_id ?? ''}`);
+          return `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}${anc !== undefined && anc !== l.delta ? ` <small>(était ${anc > 0 ? '+' : ''}${anc})</small>` : ''}`;
+        }).join('<br>') || '—',
+        o.lignes.map((l) => `${l.avant} → ${l.apres}`).join('<br>') || '—', esc(o.user_nom || ''), `<span class="tag ${o.statut}">${o.statut}</span>`,
+        (corrige ? `<b>Enregistrement modifié</b><br>` : '') + esc(technique ? '' : o.commentaire || '')
+          + (corrige ? `<small>Remplace l'opération n°${o.op_origine}</small>` : technique ? `<small>Annule temporairement n°${RE_CONTREPASSATION_MODIF.exec(o.commentaire)[1]} avant sa correction</small>` : remplaceePar ? `<br><small>Remplacée par la correction n°${remplaceePar.id}</small>` : ''),
+        [modifiable(o) ? `<button data-m="${o.id}">Modifier</button>` : '', annulable(o) ? `<button class="del" data-c="${o.id}">Annuler</button>` : ''].join(' ')];
+      return technique ? ligne.map((c, i) => i === 8 ? c : `<span class="att">${c}</span>`) : ligne;
+    }));
 }
 function bindCancel() {
   document.querySelectorAll('[data-c]').forEach((b) => (b.onclick = async () => {

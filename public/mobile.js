@@ -22,10 +22,21 @@ function jauge(stock, seuils, max) {
 }
 const echelleMax = (stocks, seuils) => Math.max(seuils.vigilance * 1.6, ...stocks.map((s) => s.stock), 1);
 const vide = (msg, icone = 'info') => `<p class="m-vide">${ico(icone)}<span>${msg}</span></p>`;
-const ligneOp = (o) => {
-  const detail = o.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join(' · ') || '—';
-  return `<li class="m-op ${o.statut === 'ANNULE' ? 'annule' : ''}"><span class="m-op-i">${ico(ICONE_OP[o.type] || 'file')}</span>
-    <div><b>${esc(C.TYPES[o.type] || o.type)}${o.statut === 'ANNULE' ? ' (annulée)' : ''}</b><span>${detail}</span><small>${esc(o.date_op)} · ${esc(o.user_nom || '')}</small></div></li>`;
+// Une modification (bouton « Modifier ») annule l'ancien enregistrement par contrepassation puis crée le nouveau (journal immuable). Vu en brut, la
+// contrepassation ressemble à un ajout (« +50 ») et peut laisser croire que l'ancien enregistrement est « complété » au lieu d'être remplacé : on
+// l'affiche en retrait avec un libellé explicite. `ops`, quand fourni (page Historique), permet de retrouver l'ancienne valeur et la correction liée.
+const RE_CONTREPASSATION_MODIF = /^Modification de l'opération n°(\d+) : /;
+const ligneOp = (o, ops) => {
+  const technique = o.type === 'CONTREPASSATION' && RE_CONTREPASSATION_MODIF.test(o.commentaire || '');
+  const corrige = o.op_origine && o.type !== 'CONTREPASSATION';
+  const avant = corrige && ops ? new Map((ops.find((x) => x.id === o.op_origine)?.lignes ?? []).map((l) => [`${l.scope}:${l.prestataire_id ?? ''}`, l.delta])) : null;
+  const detail = o.lignes.map((l) => {
+    const anc = avant?.get(`${l.scope}:${l.prestataire_id ?? ''}`);
+    return `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}${anc !== undefined && anc !== l.delta ? ` (était ${anc > 0 ? '+' : ''}${anc})` : ''}`;
+  }).join(' · ') || '—';
+  return `<li class="m-op ${o.statut === 'ANNULE' ? 'annule' : ''} ${technique ? 'technique' : ''}"><span class="m-op-i">${ico(technique ? 'x' : ICONE_OP[o.type] || 'file')}</span>
+    <div><b>${technique ? 'Annulation technique' : esc(C.TYPES[o.type] || o.type) + (corrige ? ' (modifiée)' : '') + (o.statut === 'ANNULE' ? ' (annulée)' : '')}</b><span>${detail}</span>
+      <small>${esc(o.date_op)} · ${esc(o.user_nom || '')}${corrige ? ` · remplace n°${o.op_origine}` : technique ? ` · avant correction de n°${RE_CONTREPASSATION_MODIF.exec(o.commentaire)[1]}` : ''}</small></div></li>`;
 };
 
 function feuille(html, lier) {
@@ -330,7 +341,7 @@ const VUES = {
       html: `<form class="m-filtres" id="m-f"><select name="type" aria-label="Type"><option value="">Tous les types</option>${Object.entries(C.TYPES).map(([k, v]) => `<option value="${k}" ${k === type ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
           <select name="presta" aria-label="Prestataire"><option value="">Tous les prestataires</option>${st.map((s) => `<option value="${s.id}" ${String(s.id) === String(presta) ? 'selected' : ''}>${esc(s.nom)}</option>`).join('')}</select>
           <input name="q" type="search" placeholder="Référence ou commentaire" value="${esc(q)}"></form>
-        <ul class="m-ops">${h.map((o) => `${ligneOp(o)}${o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && C.me.droits.length ? `<li class="m-op-act">${C.me.droits.includes('modifier') && ['IMPLANTATION', 'RAVITAILLEMENT', 'TRANSFERT'].includes(o.type) ? `<button class="m-lien" data-m="${o.id}">${ico('pencil')}Modifier</button> ` : ''}<button class="m-lien del" data-c="${o.id}">${ico('x')}Annuler cette opération</button></li>` : ''}`).join('')}</ul>${h.length ? '' : vide('Aucune opération pour ces filtres.', 'search')}`,
+        <ul class="m-ops">${h.map((o) => `${ligneOp(o, h)}${o.statut === 'VALIDE' && !['STOCK_INITIAL', 'MAJ_ODOO', 'CONTREPASSATION', 'REPORT_RAPPROCHEMENT'].includes(o.type) && C.me.droits.length ? `<li class="m-op-act">${C.me.droits.includes('modifier') && ['IMPLANTATION', 'RAVITAILLEMENT', 'TRANSFERT'].includes(o.type) ? `<button class="m-lien" data-m="${o.id}">${ico('pencil')}Modifier</button> ` : ''}<button class="m-lien del" data-c="${o.id}">${ico('x')}Annuler cette opération</button></li>` : ''}`).join('')}</ul>${h.length ? '' : vide('Aucune opération pour ces filtres.', 'search')}`,
       lier(z) {
         const f = $('#m-f', z); let t;
         f.addEventListener('change', () => { const v = Object.fromEntries(new FormData(f)); etat.pile[etat.pile.length - 1].params = v; afficher(true); });

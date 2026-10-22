@@ -181,3 +181,7 @@ input[role=switch]:checked::after{transform:translateX(22px)}
 label.m-bouton{cursor:pointer}
 .m-faits.grille{display:grid;grid-template-columns:1fr 1fr;overflow:visible;margin:16px 0 0;padding:0}
 .m-faits.grille div{min-width:0}
+
+/* Historique : ligne d'annulation technique (contrepassation créée par une modification), affichée en retrait. */
+.m-op.technique{opacity:.6}
+.m-op.technique .m-op-i{background:transparent}
