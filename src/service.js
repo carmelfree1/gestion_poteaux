@@ -183,8 +183,12 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
   async function implantation(user, b) {
     need(user, 'implantation');
     const q = qty(b.quantite, 'Le nombre de poteaux implantés'), p = await prest(b.prestataire_id), date = dateOk(b.date);
+    // Import de rattrapage (implantations anciennes) : le stock théorique peut être insuffisant si des ravitaillements réels n'ont jamais été saisis.
+    // Réservé au compte administrateur désigné, qui force alors une anomalie connue et traçable (même principe que l'ajustement +/- de stock).
+    const forcer = b.forcer_anomalie === true && peutModifier(user);
+    const commentaire = [txt(b.commentaire, 500, 'Le commentaire'), forcer ? 'Import de rattrapage : stock théorique négatif au moment de l\'import (anomalie connue, à rapprocher).' : null].filter(Boolean).join(' – ') || null;
     return run((pend) => applyOp({
-      type: 'IMPLANTATION', controle: b, cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'),
+      type: 'IMPLANTATION', controle: b, cle: b.cle, date, user, commentaire, allowNegative: forcer,
       lignes: [{ scope: 'TERRAIN', prestataire_id: p.id, delta: -q }],
     }, pend));
   }

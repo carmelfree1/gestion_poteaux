@@ -65,7 +65,7 @@ test('API : aperçu sans écriture, import, ré-import sans doublon, droits et t
     const avant = await total();
     const ap = await envoyer(sup, 'apercu');
     assert.equal(ap.status, 200);
-    assert.deepEqual(ap.data.resume, { a_importer: 4, deja_importes: 0, doublons_fichier: 1, prestataire_inconnu: 1, stock_insuffisant: 0, anomalies: 4, prestataires_nouveaux: 3 });
+    assert.deepEqual(ap.data.resume, { a_importer: 4, anomalies_stock: 0, deja_importes: 0, doublons_fichier: 1, prestataire_inconnu: 1, stock_insuffisant: 0, anomalies: 4, prestataires_nouveaux: 3 });
     assert.equal(ap.data.mouvements.find((m) => m.ligne === 8).statut, 'prestataire_inconnu');
     assert.equal(ap.data.mouvements.find((m) => m.ligne === 13).statut, 'doublon_fichier');
     assert.equal(await total(), avant, "l'aperçu n'écrit rien");

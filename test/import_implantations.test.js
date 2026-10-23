@@ -54,7 +54,7 @@ test("API : l'import d'implantations déduit le stock de chaque prestataire, pr�
     const avant = await stocks();
     const ap = await envoyer('apercu');
     assert.equal(ap.status, 200); assert.equal(ap.data.mode, 'implantations');
-    assert.deepEqual(ap.data.resume, { a_importer: 4, deja_importes: 0, doublons_fichier: 0, prestataire_inconnu: 1, stock_insuffisant: 1, anomalies: 1, prestataires_nouveaux: 0 });
+    assert.deepEqual(ap.data.resume, { a_importer: 4, anomalies_stock: 0, deja_importes: 0, doublons_fichier: 0, prestataire_inconnu: 1, stock_insuffisant: 1, anomalies: 1, prestataires_nouveaux: 0 });
     assert.equal(ap.data.mouvements.find((m) => m.prestataire === 'PRESTA C').statut, 'stock_insuffisant');
     assert.equal(ap.data.mouvements.find((m) => m.prestataire === 'PRESTA D').statut, 'prestataire_inconnu');
     assert.deepEqual(ap.data.mouvements.filter((m) => m.prestataire === 'PRESTA A').map((m) => m.stock_apres), [25, 15], 'stock restant simulé');
@@ -79,5 +79,44 @@ test("API : l'import d'implantations déduit le stock de chaque prestataire, pr�
     // Date par défaut invalide ou fichier non reconnu : refus propre
     assert.equal((await envoyer('apercu', '2026-13-45')).status, 400);
     assert.equal((await envoyer('apercu', '2026-02-04', Buffer.from('pas un excel'))).status, 400);
+  } finally { server.close(); }
+});
+
+test('API : import de rattrapage (autoriser_anomalies) – réservé au compte désigné, force une anomalie connue au lieu de rejeter', async () => {
+  const db = await baseVide();
+  await creerComptes(db, { super_admin: 'motdepasse-super', admin: 'motdepasse-admin' });
+  await importer(db, JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)))); // PRESTA A 60, B 300, C 8
+  const { server } = createApp(db, { modificateur: 'admin@local.test' }); // admin@local.test est le compte désigné
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const login = async (email, mdp) => {
+    const r = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, mot_de_passe: mdp }) });
+    return (r.headers.get('set-cookie') || '').split(';')[0];
+  };
+  const envoyer = (cookie, mode, autoriser) => fetch(`${base}/api/import/excel?type=implantations&mode=${mode}&date=2026-02-04${autoriser ? '&autoriser_anomalies=1' : ''}`,
+    { method: 'POST', headers: { 'Content-Type': TYPE, cookie }, body: XLSX }).then(async (x) => ({ status: x.status, data: await x.json().catch(() => null) }));
+  const stockC = async () => Number((await db.get("SELECT COALESCE(SUM(l.delta),0) s FROM prestataires p LEFT JOIN lignes l ON l.prestataire_id=p.id AND l.scope='TERRAIN' WHERE p.nom='PRESTA C' GROUP BY p.nom")).s);
+  try {
+    const admin = await login('admin@local.test', 'motdepasse-admin'), super_ = await login('super@local.test', 'motdepasse-super');
+    // Sans l'option : toujours refusé comme avant (aucune régression)
+    const sans = await (await envoyer(admin, 'apercu', false)).data;
+    assert.equal(sans.mouvements.find((m) => m.prestataire === 'PRESTA C').statut, 'stock_insuffisant');
+    assert.equal(sans.resume.anomalies_stock, 0);
+    // Un compte qui n'est pas le compte désigné : l'option est ignorée, toujours refusé
+    const superEssai = await (await envoyer(super_, 'apercu', true)).data;
+    assert.equal(superEssai.mouvements.find((m) => m.prestataire === 'PRESTA C').statut, 'stock_insuffisant');
+    // Le compte désigné avec l'option : importée quand même, comme anomalie connue, la simulation continue avec le stock négatif
+    const avecAnomalie = await (await envoyer(admin, 'apercu', true)).data;
+    const ligneC = avecAnomalie.mouvements.find((m) => m.prestataire === 'PRESTA C');
+    assert.equal(ligneC.statut, 'ok_anomalie'); assert.equal(ligneC.stock_apres, -4);
+    assert.equal(avecAnomalie.resume.anomalies_stock, 1); assert.equal(avecAnomalie.resume.stock_insuffisant, 0); assert.equal(avecAnomalie.resume.a_importer, 5);
+    assert.equal((await stockC()), 8, 'rien écrit tant que ce n\'est qu\'un aperçu');
+
+    // Import réel : la ligne C est importée malgré le stock négatif, tracée comme anomalie
+    const im = await envoyer(admin, 'importer', true);
+    assert.equal(im.status, 200); assert.equal(im.data.resume.importees, 5); assert.equal(im.data.resume.rejetees, 1); // D reste inconnu
+    assert.equal(await stockC(), -4);
+    const opC = await db.get("SELECT o.commentaire FROM ops o JOIN lignes l ON l.op_id=o.id JOIN prestataires p ON p.id=l.prestataire_id WHERE p.nom='PRESTA C' AND o.type='IMPLANTATION'");
+    assert.match(opC.commentaire, /Import de rattrapage.*anomalie connue/);
   } finally { server.close(); }
 });

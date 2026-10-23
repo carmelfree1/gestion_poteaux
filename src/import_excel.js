@@ -121,8 +121,10 @@ export function analyserImplantations(buffer, dateDefaut = null) {
   return sortie;
 }
 
-/** Prévisualisation : ce que l'import ferait, sans rien écrire. */
-export async function apercu(db, data) {
+/** Prévisualisation : ce que l'import ferait, sans rien écrire.
+ * autoriserAnomalies (implantations uniquement) : au lieu de rejeter une ligne qui ferait passer un stock sous zéro, l'importe quand même comme
+ * anomalie connue (statut 'ok_anomalie') et poursuit la simulation avec ce stock négatif — réservé au compte administrateur désigné (server.js). */
+export async function apercu(db, data, { autoriserAnomalies = false } = {}) {
   const existants = new Map((await db.all('SELECT id, nom FROM prestataires')).map((p) => [p.nom, p.id]));
   const declares = new Set(data.prestataires.map((p) => p.nom));
   const dejaCle = async (cle) => !!(await db.get('SELECT 1 FROM ops WHERE cle=?', cle));
@@ -147,7 +149,11 @@ export async function apercu(db, data) {
     let stock_apres;
     if (statut === 'ok') {
       const avant = stock.get(m.prestataire) ?? 0, apres = avant + (m.type === 'RAVITAILLEMENT' ? m.quantite : -m.quantite);
-      if (apres < 0) statut = 'stock_insuffisant'; else { stock.set(m.prestataire, apres); stock_apres = apres; }
+      if (apres < 0) {
+        // Autorisé uniquement pour un import de rattrapage (implantations) : importé quand même comme anomalie connue, la simulation continue avec ce stock négatif.
+        if (autoriserAnomalies && data.mode === 'implantations') { statut = 'ok_anomalie'; stock.set(m.prestataire, apres); stock_apres = apres; }
+        else statut = 'stock_insuffisant';
+      } else { stock.set(m.prestataire, apres); stock_apres = apres; }
     }
     vus.add(signature);
     lignes.push({ ...m, statut, ...(stock_apres !== undefined ? { stock_apres } : {}) });
@@ -156,14 +162,14 @@ export async function apercu(db, data) {
   return {
     mode: data.mode ?? 'general', feuilles: data.feuilles, ignorees: data.ignorees, prets_non_importes: data.prets_non_importes, anomalies: data.anomalies,
     prestataires, odoo, mouvements: lignes.slice(0, 500), mouvements_total: lignes.length,
-    resume: { a_importer: compte('ok'), deja_importes: compte('deja_importe'), doublons_fichier: compte('doublon_fichier'), prestataire_inconnu: compte('prestataire_inconnu'), stock_insuffisant: compte('stock_insuffisant'), anomalies: data.anomalies.length,
+    resume: { a_importer: compte('ok') + compte('ok_anomalie'), anomalies_stock: compte('ok_anomalie'), deja_importes: compte('deja_importe'), doublons_fichier: compte('doublon_fichier'), prestataire_inconnu: compte('prestataire_inconnu'), stock_insuffisant: compte('stock_insuffisant'), anomalies: data.anomalies.length,
       prestataires_nouveaux: prestataires.filter((p) => p.nouveau).length },
   };
 }
 
 /** Import réel, au nom du super administrateur connecté ; tracé dans l'audit. */
-export async function importerClasseur(db, user, data, service = null) {
-  const rapport = await importer(db, data, user, service);
+export async function importerClasseur(db, user, data, service = null, options = {}) {
+  const rapport = await importer(db, data, user, service, options);
   const resume = { prestataires: rapport.prestataires, stocks_initiaux: rapport.stocks_initiaux, odoo: rapport.odoo, importees: rapport.importees.length, doublons: rapport.doublons.length, rejetees: rapport.rejetees.length };
   await db.run('INSERT INTO audit(ts,user_id,action,detail) VALUES (?,?,?,?)', new Date().toISOString(), user.id, data.mode === 'implantations' ? 'IMPORT_IMPLANTATIONS' : 'IMPORT_EXCEL', JSON.stringify(resume));
   return { ...rapport, resume };

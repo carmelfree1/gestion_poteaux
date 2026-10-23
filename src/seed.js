@@ -26,7 +26,8 @@ export async function creerComptes(db, motsDePasse = {}) {
 }
 
 // Importe le JSON produit par tools/xlsx_to_json.py. Rien n'est invente : une ligne invalide est rejetee et signalee.
-export async function importer(db, data, acteur = null, service = null) {
+// options.autoriserAnomalies (implantations uniquement) : force l'import des lignes qui feraient passer un stock sous zéro (anomalie connue, cf. service.implantation).
+export async function importer(db, data, acteur = null, service = null, { autoriserAnomalies = false } = {}) {
   const admin = acteur ?? await db.get("SELECT * FROM users WHERE actif=1 ORDER BY (role='admin') DESC, id LIMIT 1");
   if (!admin) throw new Error('Aucun administrateur : créez les comptes avant l\'import.');
   const svc = service ?? createService(db); // le service du serveur déclenche les alertes de stock critique et le temps réel
@@ -68,7 +69,8 @@ export async function importer(db, data, acteur = null, service = null) {
     try {
       const cle = `import:mvt:${signature}`;
       const b = { cle, doublon_confirme: true, date: m.date, prestataire_id: pid, quantite: m.quantite, commentaire: [m.commentaire, 'Import Excel'].filter(Boolean).join(' – ') };
-      const r = m.type === 'RAVITAILLEMENT' ? await svc.ravitaillement(admin, { ...b, source: 'EXTERNE' }) : await svc.implantation(admin, b);
+      const r = m.type === 'RAVITAILLEMENT' ? await svc.ravitaillement(admin, { ...b, source: 'EXTERNE' })
+        : await svc.implantation(admin, { ...b, forcer_anomalie: data.mode === 'implantations' && autoriserAnomalies });
       (r.doublon ? rapport.doublons : rapport.importees).push(`ligne ${m.ligne}`);
     } catch (e) { rapport.rejetees.push({ ligne: m.ligne, raison: e.message }); }
   }

@@ -211,8 +211,10 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       const tampon = await readRaw(req, LIMITES_XLSX.archive);
       let data;
       try { data = implantations ? analyserImplantations(tampon, q.date) : analyserClasseur(tampon); } catch (e) { throw new AppError('IMPORT', e.message, 400); }
-      if (q.mode === 'importer') { const rapport = await importerClasseur(db, user, data, svc); notify({ type: 'change' }); return send(res, 200, rapport); }
-      return send(res, 200, await apercu(db, data));
+      // Import de rattrapage (implantations anciennes) : forcer les anomalies de stock négatif, réservé au compte administrateur désigné.
+      const autoriserAnomalies = implantations && q.autoriser_anomalies === '1' && svc.peutModifier(user);
+      if (q.mode === 'importer') { const rapport = await importerClasseur(db, user, data, svc, { autoriserAnomalies }); notify({ type: 'change' }); return send(res, 200, rapport); }
+      return send(res, 200, await apercu(db, data, { autoriserAnomalies }));
     }
     // Routes de LECTURE : uniquement GET/HEAD. Sans cette garde, « POST /api/prets » était intercepté par la lecture et ne créait jamais de prêt.
     if (m === 'GET' || m === 'HEAD') {
