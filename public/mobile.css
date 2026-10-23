@@ -172,7 +172,7 @@ input[role=switch]:checked::after{transform:translateX(22px)}
 @media(prefers-reduced-motion:reduce){.m-panneau{animation:none}input[role=switch],input[role=switch]::after{transition:none}}
 @media(min-width:600px){.m-main{max-width:640px;margin:0 auto;width:100%}.m-panneau{max-width:560px;left:50%;transform:translateX(-50%)}}
 
-.m-logo{width:30px;height:30px;flex:none;object-fit:contain}
+.m-logo{width:30px;height:30px;flex:none;object-fit:contain;border-radius:50%}
 .m-logo[hidden]{display:none}
 
 /* Import Excel */
