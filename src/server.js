@@ -21,7 +21,7 @@ const SESSION_MS = Number(env('SESSION_HOURS', 12)) * 3600 * 1000;
 const typeAppareil = (ua) => (/Mobi|Android|iPhone|iPad|iPod/i.test(ua || '') ? 'mobile' : 'ordinateur');
 // Écritures de stock : la clé d'idempotence est OBLIGATOIRE (un double envoi - double clic, coupure réseau puis nouvel essai - ne doit jamais créer deux opérations).
 // 8 à 100 caractères : une clé trop courte pourrait être réutilisée par erreur et faire ignorer une vraie opération.
-const CLE_REQUISE = [/^\/api\/(ravitaillements|implantations|transferts|prets|regularisations|odoo|demandes)$/, /^\/api\/prets\/\d+\/retour$/, /^\/api\/operations\/\d+$/, /^\/api\/demandes\/\d+\/attribuer$/];
+const CLE_REQUISE = [/^\/api\/(ravitaillements|implantations|transferts|prets|regularisations|odoo|demandes)$/, /^\/api\/prets\/\d+\/retour$/, /^\/api\/operations\/\d+$/, /^\/api\/demandes\/\d+\/attribuer$/, /^\/api\/villes\/(ravitaillements|implantations)$/];
 const CLE_VALIDE = /^[A-Za-z0-9_.:-]{8,100}$/;
 const INACTIVITE_MS = Number(env('SESSION_IDLE_MINUTES', 30)) * 60 * 1000; // déconnexion automatique après ce délai SANS activité de l'utilisateur
 
@@ -225,6 +225,9 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       if (path === '/api/dashboard') return send(res, 200, await svc.dashboard());
       if (path === '/api/stocks') return send(res, 200, await svc.stocks());
       if (path === '/api/prestataires' && m === 'GET') return send(res, 200, await db.all('SELECT * FROM prestataires ORDER BY nom'));
+      // Villes de l'intérieur : stock séparé des prestataires, sans aucun lien entre les deux.
+      if (path === '/api/villes/stocks') return send(res, 200, await svc.stocksVilles());
+      if (path === '/api/villes' && m === 'GET') return send(res, 200, await db.all('SELECT * FROM villes ORDER BY nom'));
       if (path === '/api/historique') return send(res, 200, await svc.history(q));
       if (path === '/api/prets') return send(res, 200, await svc.listPrets());
       if (path === '/api/demandes') return send(res, 200, await svc.listDemandes(q));
@@ -241,7 +244,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
         need(user, '*');
         const rows = [['id', 'date', 'horodatage', 'type', 'statut', 'prestataire', 'portee', 'variation', 'avant', 'apres', 'utilisateur', 'commentaire', 'reference']];
         for (const o of await svc.history({ ...q, limit: 1000 })) for (const l of o.lignes.length ? o.lignes : [{}])
-          rows.push([o.id, o.date_op, o.ts, o.type, o.statut, l.prestataire, l.scope, l.delta, l.avant, l.apres, o.user_nom, o.commentaire, o.reference_doc]);
+          rows.push([o.id, o.date_op, o.ts, o.type, o.statut, l.prestataire ?? l.ville ?? '', l.scope, l.delta, l.avant, l.apres, o.user_nom, o.commentaire, o.reference_doc]);
         return send(res, 200, csv(rows), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="historique.csv"' });
       }
       if (path === '/api/export/stocks.csv') {
@@ -259,6 +262,9 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
       if (path === '/api/ravitaillements') r = await svc.ravitaillement(user, b);
       else if (path === '/api/implantations') r = await svc.implantation(user, b);
       else if (path === '/api/transferts') r = await svc.transfert(user, b);
+      else if (path === '/api/villes/ravitaillements') r = await svc.ravitaillementVille(user, b);
+      else if (path === '/api/villes/implantations') r = await svc.implantationVille(user, b);
+      else if (path === '/api/villes') r = await svc.ajouterVille(user, b.nom);
       else if (path === '/api/prets') r = await svc.pret(user, b);
       else if (path === '/api/demandes') r = await svc.demande(user, b);
       else if (path === '/api/regularisations') r = await svc.regularisation(user, b);
@@ -283,6 +289,7 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
         else if ((mm = /^\/api\/utilisateurs\/(\d+)\/revoquer$/.exec(path))) r = await svc.revoquerSessions(user, mm[1]);
         else if ((mm = /^\/api\/utilisateurs\/(\d+)$/.exec(path))) r = await svc.majUtilisateur(user, mm[1], b);
         else if ((mm = /^\/api\/prestataires\/(\d+)$/.exec(path))) r = await svc.majPrestataire(user, mm[1], b);
+        else if ((mm = /^\/api\/villes\/(\d+)$/.exec(path))) r = await svc.majVille(user, mm[1], b);
       }
       if (r === undefined) throw new AppError('NOT_FOUND', 'Route inconnue.', 404);
       return send(res, 200, r);

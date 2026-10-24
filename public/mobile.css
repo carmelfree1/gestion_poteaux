@@ -211,7 +211,7 @@ label.m-bouton{cursor:pointer}
 .m-carte .m-liste,.m-carte .m-ops{margin-top:4px}
 .m-carte.sombre{border-color:transparent;background:linear-gradient(160deg,#0B171E 0%,#0B2C42 62%,#0B3F63 100%);color:#fff}
 .m-carte.sombre .m-h,.m-carte.sombre .i{color:#fff}
-.m-carte.sombre .m-chiffre{display:block;margin:2px 0 4px;font:700 46px/1 var(--titre)}
+.m-chiffre{display:block;margin:2px 0 4px;font:700 46px/1 var(--titre)}
 .m-carte.sombre p{margin:0;color:rgba(255,255,255,.78)}
 
 .m-liste-al{list-style:none;margin:0 0 14px;padding:0}

@@ -41,7 +41,7 @@ const ligneOp = (o, ops) => {
   const avant = corrige && ops ? new Map((ops.find((x) => x.id === o.op_origine)?.lignes ?? []).map((l) => [`${l.scope}:${l.prestataire_id ?? ''}`, l.delta])) : null;
   const detail = o.lignes.map((l) => {
     const anc = avant?.get(`${l.scope}:${l.prestataire_id ?? ''}`);
-    return `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}${anc !== undefined && anc !== l.delta ? ` (était ${anc > 0 ? '+' : ''}${anc})` : ''}`;
+    return `${esc(l.prestataire || l.ville || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}${anc !== undefined && anc !== l.delta ? ` (était ${anc > 0 ? '+' : ''}${anc})` : ''}`;
   }).join(' · ') || '—';
   return `<li class="m-op ${o.statut === 'ANNULE' ? 'annule' : ''} ${technique ? 'technique' : ''}" data-op="${o.id}"><span class="m-op-i">${ico(technique ? 'x' : ICONE_OP[o.type] || 'file')}</span>
     <div><b>${technique ? 'Annulation technique' : esc(C.TYPES[o.type] || o.type) + (corrige ? ' (modifiée)' : '') + (o.statut === 'ANNULE' ? ' (annulée)' : '')}</b><span>${detail}</span>
@@ -173,13 +173,13 @@ function formulaire(def) {
 // ---------- Fiche de détail d'une opération (Historique) : lecture seule, uniquement les données réellement enregistrées ----------
 function detailOperationMobile(o) {
   if (!o) return;
-  const poteaux = o.lignes.filter((l) => l.scope === 'TERRAIN').reduce((a, l) => a + Math.abs(l.delta), 0);
+  const poteaux = o.lignes.filter((l) => l.scope === 'TERRAIN' || l.scope === 'VILLE').reduce((a, l) => a + Math.abs(l.delta), 0);
   feuille(`<h2>Opération n°${o.id}</h2><p class="m-note">${esc(C.TYPES[o.type] || o.type)} · ${esc(o.statut)}</p>
     <ul class="m-resume"><li>Date réelle : <b>${esc(o.date_op)}</b></li><li>Enregistrée le : ${esc(C.fmtTs(o.ts))}</li><li>Total poteaux : <b>${poteaux}</b></li>
       ${o.reference_doc ? `<li>Référence : ${esc(o.reference_doc)}</li>` : ''}<li>Enregistrée par : ${esc(o.user_nom || '—')}</li>
       ${o.commentaire ? `<li>Commentaire : ${esc(o.commentaire)}</li>` : ''}</ul>
     <h2 class="m-h">${ico('building')}Détail par prestataire</h2>
-    <ul class="m-ops">${o.lignes.map((l) => `<li class="m-op"><span class="m-op-i">${ico('building')}</span><div><b>${esc(l.prestataire || 'Odoo')} : ${l.delta > 0 ? '+' : ''}${l.delta}</b><span>${l.avant} → ${l.apres}</span></div></li>`).join('')}</ul>
+    <ul class="m-ops">${o.lignes.map((l) => `<li class="m-op"><span class="m-op-i">${ico('building')}</span><div><b>${esc(l.prestataire || l.ville || 'Odoo')} : ${l.delta > 0 ? '+' : ''}${l.delta}</b><span>${l.avant} → ${l.apres}</span></div></li>`).join('')}</ul>
     <div class="m-duo"><button class="m-bouton pri" id="m-dfx" style="grid-column:1/-1">Fermer</button></div>`, (p, fermer) => { p.querySelector('#m-dfx').onclick = fermer; });
 }
 
@@ -276,6 +276,9 @@ const VUES = {
         ${ind.prets_en_cours || ind.reste_a_restituer ? `<section class="m-carte sombre" data-ouvrir="prets"><h2 class="m-h" style="margin-top:0">${ico('undo')}Prêts en cours</h2>
           <b class="m-chiffre">${ind.prets_en_cours}</b><p>${ind.reste_a_restituer} poteau${ind.reste_a_restituer > 1 ? 'x' : ''} à restituer</p></section>` : ''}
 
+        <section class="m-carte" data-ouvrir="villes"><h2 class="m-h" style="margin-top:0">${ico('building')}Villes de l'intérieur</h2>
+          <b class="m-chiffre">${d.villes.total}</b><p>${d.villes.stocks.length} ville${d.villes.stocks.length > 1 ? 's' : ''} suivie${d.villes.stocks.length > 1 ? 's' : ''}${d.villes.critiques ? ` · ${d.villes.critiques} critique${d.villes.critiques > 1 ? 's' : ''}` : ''}</p></section>
+
         <h2 class="m-h">${ico('calendar')}Activité</h2>
         <div class="m-faits">${faits.map(([l, v, filtre]) => filtre ? `<button type="button" class="m-fait-b" data-hist='${JSON.stringify(filtre)}'><b>${v}</b><span>${l}</span></button>` : `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
 
@@ -300,6 +303,22 @@ const VUES = {
         ${st.length ? '' : vide('Aucun prestataire.')}
         ${C.me.role === 'super_admin' ? `<a class="m-lien" href="/api/export/stocks.csv">${ico('download')}Exporter en CSV</a>` : ''}`,
       lier: (z) => z.querySelectorAll('[data-presta]').forEach((b) => (b.onclick = () => ouvrir('prestataire', { id: b.dataset.presta }))),
+    };
+  },
+
+  // Villes de l'intérieur : stock totalement séparé de celui des prestataires.
+  async villes() {
+    const [vs, d] = await Promise.all([C.api('/villes/stocks'), C.api('/dashboard')]);
+    const max = echelleMax(vs, d.seuils), tri = [...vs].sort((a, b) => a.stock - b.stock);
+    return {
+      titre: 'Villes de l\'intérieur',
+      html: `<div class="m-actions">${droit('ravitaillement') ? `<button class="m-bouton pri" id="m-rv">${ico('truck')}Ravitailler</button>` : ''}${droit('implantation') ? `<button class="m-bouton" id="m-iv">${ico('pin')}Implanter</button>` : ''}</div>
+        <ul class="m-liste">${tri.map((v) => `<li><button class="m-ligne etat-${v.etat}"><span class="m-nom">${esc(v.nom)}</span><b class="m-val">${v.stock}</b>${jauge(v.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[v.etat]}</span></button></li>`).join('')}</ul>
+        ${vs.length ? '' : vide('Aucune ville enregistrée.')}`,
+      lier(z) {
+        z.querySelector('#m-rv')?.addEventListener('click', () => ouvrir('form', { type: 'ravitaillement_ville' }));
+        z.querySelector('#m-iv')?.addEventListener('click', () => ouvrir('form', { type: 'implantation_ville' }));
+      },
     };
   },
 
@@ -385,6 +404,24 @@ const VUES = {
         apercu: (v) => (v.pret_id && n(v) ? { alerte: n(v) > reste(v.pret_id), html: `Reste à restituer : ${reste(v.pret_id)} → <b>${reste(v.pret_id) - n(v)}</b>` } : null),
         corps: (v) => ({ quantite: n(v) }), resume: (v) => [`<b>${n(v)}</b> poteaux restitués`, `Prêt ${esc(prets.find((p) => String(p.id) === String(v.pret_id))?.ref)}`] });
     }
+    if (type === 'ravitaillement_ville' || type === 'implantation_ville') {
+      // Villes de l'intérieur : stock totalement séparé de celui des prestataires.
+      const villes = await C.api('/villes/stocks');
+      const villeDe = (id) => villes.find((x) => String(x.id) === String(id));
+      const villeOpts = villes.map((x) => ({ v: x.id, l: `${x.nom} (${x.stock})` }));
+      if (type === 'ravitaillement_ville') defs.ravitaillement_ville = () => ({ titre: 'Ravitaillement (ville)', endpoint: () => '/villes/ravitaillements', succes: 'Ravitaillement enregistré.',
+        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'ville_id', type: 'select', label: 'Ville', options: villeOpts }, { nom: 'quantite', type: 'quantite', label: 'Quantité livrée' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
+        valider: (v) => (!v.ville_id ? 'Choisissez une ville.' : posQ(v)),
+        apercu: (v) => { const vi = villeDe(v.ville_id); if (!vi || !n(v)) return null; return { html: `${esc(vi.nom)} : ${vi.stock} → <b>${vi.stock + n(v)}</b>` }; },
+        corps: (v) => ({ date: v.date, ville_id: Number(v.ville_id), quantite: n(v), commentaire: v.commentaire }),
+        resume: (v) => [`<b>${n(v)}</b> poteaux livrés`, `Ville : ${esc(villeDe(v.ville_id)?.nom)}`] });
+      else defs.implantation_ville = () => ({ titre: 'Implantation (ville)', endpoint: () => '/villes/implantations', succes: 'Implantation enregistrée.',
+        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'ville_id', type: 'select', label: 'Ville', options: villeOpts }, { nom: 'quantite', type: 'quantite', label: 'Poteaux implantés' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
+        valider: (v) => { const vi = villeDe(v.ville_id); return !v.ville_id ? 'Choisissez une ville.' : posQ(v) || (vi && n(v) > vi.stock ? `Stock insuffisant : ${vi.stock} disponible(s).` : ''); },
+        apercu: (v) => { const vi = villeDe(v.ville_id); if (!vi || !n(v)) return null; const r = vi.stock - n(v); return { alerte: r < 0, html: `${esc(vi.nom)} : ${vi.stock} → <b>${r}</b>` }; },
+        corps: (v) => ({ date: v.date, ville_id: Number(v.ville_id), quantite: n(v), commentaire: v.commentaire }),
+        resume: (v) => [`<b>${n(v)}</b> poteaux implantés`, `Ville : ${esc(villeDe(v.ville_id)?.nom)}`] });
+    }
     return formulaire(defs[type]());
   },
 
@@ -425,7 +462,7 @@ const VUES = {
   },
 
   async plus() {
-    const rows = [['historique', 'history', 'Historique', null], ['prets', 'undo', 'Prêts et restitutions', null], ['demandes', 'send', 'Demandes et attributions', null], ['odoo', 'refresh', 'Stock Odoo', null], ['parametres', 'sliders', 'Paramètres', 'admin'], ['import', 'database', 'Import Excel', 'admin'], ['super', 'shield', 'Super administration', 'super'], ['compte', 'user', 'Mon compte', null]]
+    const rows = [['historique', 'history', 'Historique', null], ['prets', 'undo', 'Prêts et restitutions', null], ['demandes', 'send', 'Demandes et attributions', null], ['villes', 'building', 'Villes de l\'intérieur', null], ['odoo', 'refresh', 'Stock Odoo', null], ['parametres', 'sliders', 'Paramètres', 'admin'], ['import', 'database', 'Import Excel', 'admin'], ['super', 'shield', 'Super administration', 'super'], ['compte', 'user', 'Mon compte', null]]
       .filter((r) => !r[3] || droit(r[3]));
     return {
       titre: 'Plus',
@@ -598,7 +635,7 @@ const VUES = {
   },
 
   async super() {
-    const onglets = [['comptes', 'users', 'Comptes'], ['prestataires', 'building', 'Prestataires'], ['sessions', 'monitor', 'Sessions'], ['connexions', 'lock', 'Connexions'], ['actions', 'file', 'Actions']];
+    const onglets = [['comptes', 'users', 'Comptes'], ['prestataires', 'building', 'Prestataires'], ['villes', 'building', 'Villes'], ['sessions', 'monitor', 'Sessions'], ['connexions', 'lock', 'Connexions'], ['actions', 'file', 'Actions']];
     const o = etat.superOnglet;
     const tete = `<div class="m-onglets" role="tablist">${onglets.map(([k, i, t]) => `<button role="tab" aria-selected="${k === o}" data-o="${k}" class="${k === o ? 'on' : ''}">${ico(i)}${t}</button>`).join('')}</div>`;
     let corps = '', lierCorps = () => {};
@@ -625,6 +662,16 @@ const VUES = {
         z.querySelector('#m-ap').onsubmit = async (e) => { e.preventDefault(); try { await C.api('/prestataires', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); vibrer(40); C.toast('Prestataire ajouté.'); afficher(true); } catch (er) { C.toast(er.message); } };
         z.querySelectorAll('[data-ac]').forEach((b) => (b.onclick = async () => { try { await C.api('/prestataires/' + b.dataset.ac, { method: 'PATCH', body: { actif: b.dataset.v === '1' } }); afficher(true); } catch (er) { C.toast(er.message); } }));
         z.querySelectorAll('[data-rn]').forEach((b) => (b.onclick = async () => { const n = await demander('Nouveau nom', { valeur: b.dataset.nom, bouton: 'Renommer' }); if (!n) return; try { await C.api('/prestataires/' + b.dataset.rn, { method: 'PATCH', body: { nom: n } }); afficher(true); } catch (er) { C.toast(er.message); } }));
+      };
+    } else if (o === 'villes') {
+      const vl = await C.api('/villes');
+      corps = `<form class="m-ajout" id="m-av"><input name="nom" placeholder="Nouvelle ville" required autocapitalize="characters"><button class="m-bouton pri">${ico('plus')}Ajouter</button></form>
+        <ul class="m-liste">${vl.map((v) => `<li class="m-compte ${v.actif ? '' : 'clos'}"><div class="m-compte-t"><b>${esc(v.nom)}</b><span>${v.actif ? 'Actif' : 'Désactivé'}</span></div><div class="m-duo"><button class="m-bouton" data-rn="${v.id}" data-nom="${esc(v.nom)}">${ico('pencil')}Renommer</button><button class="m-bouton" data-ac="${v.id}" data-v="${v.actif ? 0 : 1}">${ico(v.actif ? 'ban' : 'rotate')}${v.actif ? 'Désactiver' : 'Réactiver'}</button></div></li>`).join('')}</ul>
+        <p class="m-note">Stock totalement séparé de celui des prestataires. Une ville ne peut être désactivée que si son stock est à zéro. Rien n'est supprimé.</p>`;
+      lierCorps = (z) => {
+        z.querySelector('#m-av').onsubmit = async (e) => { e.preventDefault(); try { await C.api('/villes', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); vibrer(40); C.toast('Ville ajoutée.'); afficher(true); } catch (er) { C.toast(er.message); } };
+        z.querySelectorAll('[data-ac]').forEach((b) => (b.onclick = async () => { try { await C.api('/villes/' + b.dataset.ac, { method: 'PATCH', body: { actif: b.dataset.v === '1' } }); afficher(true); } catch (er) { C.toast(er.message); } }));
+        z.querySelectorAll('[data-rn]').forEach((b) => (b.onclick = async () => { const n = await demander('Nouveau nom', { valeur: b.dataset.nom, bouton: 'Renommer' }); if (!n) return; try { await C.api('/villes/' + b.dataset.rn, { method: 'PATCH', body: { nom: n } }); afficher(true); } catch (er) { C.toast(er.message); } }));
       };
     } else if (o === 'sessions') {
       const ss = await C.api('/audit/sessions');

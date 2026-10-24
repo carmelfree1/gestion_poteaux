@@ -21,6 +21,7 @@ export const can = (user, perm) => !!user && Object.hasOwn(PERMS, user.role) && 
 const TYPE_PERM = {
   RAVITAILLEMENT: 'ravitaillement', IMPLANTATION: 'implantation', TRANSFERT: 'transfert',
   PRET: 'pret', RETOUR_PRET: 'retour', REGUL_TERRAIN: 'regul_terrain', REGUL_ODOO: 'regul_odoo', ATTRIBUTION: 'pret',
+  RAVITAILLEMENT_VILLE: 'ravitaillement', IMPLANTATION_VILLE: 'implantation',
 };
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -84,6 +85,9 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
   // il doit donc toujours compter, même pour une date antérieure à sa propre date_op.
   const stockPrestADate = async (id, date) =>
     (await db.get("SELECT COALESCE(SUM(l.delta),0) s FROM lignes l JOIN ops o ON o.id=l.op_id WHERE l.scope='TERRAIN' AND l.prestataire_id=? AND (o.date_op<=? OR o.type='STOCK_INITIAL')", id, date)).s;
+  // Stock des villes de l'intérieur : complètement séparé de celui des prestataires (aucun rapprochement entre les deux).
+  const stockVille = async (id) =>
+    (await db.get("SELECT COALESCE(SUM(delta),0) s FROM lignes WHERE scope='VILLE' AND ville_id=?", id)).s;
   const currentRef = () => db.get('SELECT * FROM refs_odoo ORDER BY id DESC LIMIT 1');
   async function odooState() {
     const ref = await currentRef();
@@ -100,7 +104,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
   // Deux personnes peuvent saisir le même événement réel : la clé d'idempotence ne protège que d'un renvoi de la MÊME saisie.
   // Avant d'enregistrer, on cherche une opération identique (même type, même date, mêmes prestataires et mêmes quantités) créée dans la fenêtre récente.
   // Si elle existe, la requête est refusée (409 DOUBLON_PROBABLE) sauf si l'utilisateur confirme (doublon_confirme: true) : jamais de blocage définitif.
-  const signature = (ls) => ls.filter((l) => l.scope === 'TERRAIN').map((l) => `${l.prestataire_id}:${l.delta}`).sort().join('|');
+  const signature = (ls) => ls.filter((l) => l.scope === 'TERRAIN' || l.scope === 'VILLE').map((l) => `${l.scope}:${l.prestataire_id ?? l.ville_id}:${l.delta}`).sort().join('|');
   const refuserDoublon = (similaires) => {
     throw new AppError('DOUBLON_PROBABLE', 'Une opération identique a déjà été enregistrée récemment. Il peut s\'agir d\'un doublon.', 409, { similaires });
   };
@@ -110,7 +114,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     const depuis = new Date(Date.now() - fenetreDoublonMs).toISOString(), cible = signature(lignes);
     const candidates = await db.all("SELECT o.id, o.ts, u.nom AS user_nom FROM ops o LEFT JOIN users u ON u.id=o.user_id WHERE o.type=? AND o.date_op=? AND o.statut='VALIDE' AND o.ts>? ORDER BY o.id DESC LIMIT 20", type, date, depuis);
     const similaires = [];
-    for (const o of candidates) if (signature(await db.all('SELECT scope, prestataire_id, delta FROM lignes WHERE op_id=?', o.id)) === cible) similaires.push({ id: o.id, ts: o.ts, user_nom: o.user_nom });
+    for (const o of candidates) if (signature(await db.all('SELECT scope, prestataire_id, ville_id, delta FROM lignes WHERE op_id=?', o.id)) === cible) similaires.push({ id: o.id, ts: o.ts, user_nom: o.user_nom });
     if (similaires.length) refuserDoublon(similaires);
   }
   async function controleDoublonPret(b, date, benef, activite, q) {
@@ -138,6 +142,9 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
         // sans aucun sens comme point de départ pour une saisie ou un import antidaté — voir stockPrestADate).
         avant = dateAware ? await stockPrestADate(l.prestataire_id, date) : await stockPrest(l.prestataire_id);
         nom = (await db.get('SELECT nom FROM prestataires WHERE id=?', l.prestataire_id)).nom;
+      } else if (l.scope === 'VILLE') {
+        avant = await stockVille(l.ville_id);
+        nom = (await db.get('SELECT nom FROM villes WHERE id=?', l.ville_id)).nom;
       } else {
         const o = await odooState();
         if (!o) throw new AppError('ODOO_REF', 'Aucun stock de référence Odoo : saisissez d\'abord la mise à jour du stock Odoo.');
@@ -146,8 +153,8 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
       const apres = avant + l.delta;
       if (apres < 0 && l.delta < 0 && !allowNegative)
         throw new AppError('STOCK_INSUFFISANT', `Stock insuffisant pour ${nom} : ${avant} disponible(s), ${-l.delta} demandé(s).`, 409, { disponible: avant });
-      await db.run('INSERT INTO lignes(op_id,scope,prestataire_id,delta,avant,apres,odoo_ref_id) VALUES (?,?,?,?,?,?,?)',
-        opId, l.scope, l.prestataire_id ?? null, l.delta, avant, apres, refId);
+      await db.run('INSERT INTO lignes(op_id,scope,prestataire_id,ville_id,delta,avant,apres,odoo_ref_id) VALUES (?,?,?,?,?,?,?,?)',
+        opId, l.scope, l.prestataire_id ?? null, l.ville_id ?? null, l.delta, avant, apres, refId);
       if (l.scope === 'TERRAIN' && avant > crit && apres <= crit) {
         const message = `ALERTE STOCK CRITIQUE – ${nom} : ${apres} poteaux restants. Seuil critique : ${crit}. Vérifiez le stock et planifiez le ravitaillement.`;
         const id = await db.insert('INSERT INTO alertes(ts,prestataire_id,stock,seuil,op_id,message) VALUES (?,?,?,?,?,?)',
@@ -395,8 +402,8 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
       const ref = await currentRef();
       const lignes = (await db.all('SELECT * FROM lignes WHERE op_id=? ORDER BY id', op.id))
         // La partie Odoo n'est contrepassee que si elle appartient encore a la reference courante
-        .filter((l) => l.scope === 'TERRAIN' || (ref && l.odoo_ref_id === ref.id))
-        .map((l) => ({ scope: l.scope, prestataire_id: l.prestataire_id, delta: -l.delta }));
+        .filter((l) => l.scope === 'TERRAIN' || l.scope === 'VILLE' || (ref && l.odoo_ref_id === ref.id))
+        .map((l) => ({ scope: l.scope, prestataire_id: l.prestataire_id, ville_id: l.ville_id, delta: -l.delta }));
       if (op.type === 'PRET') {
         const p = await db.get('SELECT * FROM prets WHERE id=? FOR UPDATE', op.pret_id);
         if (p.restitue > 0) throw new AppError('PRET', 'Ce prêt a déjà des restitutions : annulez-les d\'abord.', 409);
@@ -460,8 +467,17 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     `SELECT COALESCE(SUM(ABS(l.delta)),0) q FROM lignes l JOIN ops o ON o.id=l.op_id
      WHERE o.type=? AND o.statut='VALIDE' AND l.scope='TERRAIN' ${extra}`, type, ...args)).q;
 
+  // Villes de l'intérieur : stock séparé de celui des prestataires (même principe, sans rapport avec lui).
+  async function stocksVilles() {
+    const t = await seuils();
+    const rows = await db.all(`SELECT v.id, v.nom, COALESCE(SUM(l.delta),0) AS stock
+      FROM villes v LEFT JOIN lignes l ON l.ville_id=v.id AND l.scope='VILLE'
+      WHERE v.actif=1 GROUP BY v.id, v.nom ORDER BY v.nom`);
+    return rows.map((r) => ({ id: r.id, nom: r.nom, stock: r.stock, etat: etatAvec(r.stock, t) }));
+  }
+
   async function dashboard() {
-    const [o, st, t] = await Promise.all([odooState(), stocks(), seuils()]);
+    const [o, st, t, stv] = await Promise.all([odooState(), stocks(), seuils(), stocksVilles()]);
     const today = todayStr();
     const d0 = new Date(); const wk = new Date(d0 - ((d0.getDay() + 6) % 7) * 864e5).toISOString().slice(0, 10);
     const mo = today.slice(0, 8) + '01';
@@ -488,6 +504,8 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
             avertissement: distincts ? null : 'Rapprochement nécessaire : confirmez que le stock Odoo et le stock terrain sont distincts (Paramètres) avant d\'additionner.' },
       indicateurs: { aujourdhui: implAuj, semaine: implSem, mois: implMois, prets_en_cours: prets.n, reste_a_restituer: prets.reste, attribue_total: attribueTot, demandes_en_cours: demandesEnCours.n },
       stocks: st, evolution: evol, dernieres, synchro: now(),
+      // Villes de l'intérieur : totalement séparé du reste (voir stocksVilles) ; juste visible ici pour le tableau de bord.
+      villes: { total: stv.reduce((a, s) => a + s.stock, 0), critiques: stv.filter((s) => s.etat === 'CRITIQUE' || s.etat === 'ANOMALIE').length, stocks: stv },
     };
   }
 
@@ -552,7 +570,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     const ops = await db.all(`SELECT o.*, u.nom user_nom FROM ops o LEFT JOIN users u ON u.id=o.user_id
       ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY o.id DESC LIMIT ?`, ...a, Math.min(Number(limit) || 200, 1000));
     if (!ops.length) return [];
-    const ls = await db.all(`SELECT l.*, p.nom prestataire FROM lignes l LEFT JOIN prestataires p ON p.id=l.prestataire_id
+    const ls = await db.all(`SELECT l.*, p.nom prestataire, v.nom ville FROM lignes l LEFT JOIN prestataires p ON p.id=l.prestataire_id LEFT JOIN villes v ON v.id=l.ville_id
       WHERE l.op_id IN (${ops.map(() => '?').join(',')}) ORDER BY l.id`, ...ops.map((o) => o.id));
     return ops.map((o) => ({ ...o, lignes: ls.filter((l) => l.op_id === o.id) }));
   }
@@ -637,6 +655,57 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     notify({ type: 'change' });
     return { ok: true };
   }
+
+  // ---------- Villes de l'intérieur : gestion et stock, totalement séparés des prestataires ----------
+  async function ajouterVille(user, nom) {
+    need(user, 'super');
+    if (!nom?.trim()) throw new AppError('VILLE', 'Nom requis.');
+    const n = nom.trim().toUpperCase();
+    txt(n, 60, 'Le nom de la ville');
+    let id;
+    try { id = await db.insert('INSERT INTO villes(nom) VALUES (?)', n); }
+    catch (e) { if (estDoublon(e)) throw new AppError('VILLE', 'Cette ville existe déjà.'); throw e; }
+    await audit(user, 'VILLE_AJOUTEE', { id, nom: n });
+    notify({ type: 'change' });
+    return { id };
+  }
+  async function majVille(user, id, b) {
+    need(user, 'super');
+    const idV = idValide(id);
+    if (!idV) throw new AppError('VILLE', 'Ville introuvable.', 404);
+    if (b.actif === false && (await stockVille(idV)) !== 0) throw new AppError('VILLE', 'Désactivation impossible : le stock n\'est pas à zéro.');
+    await audit(user, 'VILLE_MAJ', { id: idV, ...b });
+    try {
+      if (b.nom !== undefined) { const n = String(b.nom).trim().toUpperCase(); if (!n) throw new AppError('VILLE', 'Nom requis.'); txt(n, 60, 'Le nom de la ville'); await db.run('UPDATE villes SET nom=? WHERE id=?', n, idV); }
+    } catch (e) { if (estDoublon(e)) throw new AppError('VILLE', 'Cette ville existe déjà.'); throw e; }
+    if (b.actif !== undefined) await db.run('UPDATE villes SET actif=? WHERE id=?', b.actif ? 1 : 0, idV);
+    notify({ type: 'change' });
+    return { ok: true };
+  }
+  const ville = async (id) => {
+    const n = idValide(id);
+    const v = n ? await db.get('SELECT * FROM villes WHERE id=?', n) : undefined;
+    if (!v) throw new AppError('VILLE', 'Ville introuvable.', 404);
+    if (!v.actif) throw new AppError('VILLE', `La ville ${v.nom} est désactivée.`);
+    return v;
+  };
+  async function ravitaillementVille(user, b) {
+    need(user, 'ravitaillement');
+    const q = qty(b.quantite), v = await ville(b.ville_id), date = dateOk(b.date);
+    return run((pend) => applyOp({
+      type: 'RAVITAILLEMENT_VILLE', controle: b, cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'),
+      lignes: [{ scope: 'VILLE', ville_id: v.id, delta: q }],
+    }, pend));
+  }
+  async function implantationVille(user, b) {
+    need(user, 'implantation');
+    const q = qty(b.quantite, 'Le nombre de poteaux implantés'), v = await ville(b.ville_id), date = dateOk(b.date);
+    return run((pend) => applyOp({
+      type: 'IMPLANTATION_VILLE', controle: b, cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), dateAware: true,
+      lignes: [{ scope: 'VILLE', ville_id: v.id, delta: -q }],
+    }, pend));
+  }
+
   async function majParams(user, b) {
     need(user, '*');
     const nb = (v, n) => { if (!Number.isInteger(Number(v)) || Number(v) < 0) throw new AppError('PARAM', `${n} invalide.`); return String(Number(v)); };
@@ -730,5 +799,6 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     ravitaillement, implantation, transfert, pret, retourPret, regularisation, majOdoo, annuler, modifierOperation, peutModifier, stockInitial, alertesInitiales,
     demande, attribuer, annulerDemande, listDemandes, listSuperviseurs,
     creerUtilisateur, majUtilisateur, ajouterPrestataire, majPrestataire, majParams, changerMotDePasse, maintenance,
+    stocksVilles, ajouterVille, majVille, ravitaillementVille, implantationVille,
   };
 }

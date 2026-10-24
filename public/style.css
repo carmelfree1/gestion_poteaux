@@ -271,7 +271,7 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 .dash{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}
 .c-graph{grid-column:span 8}.c-alertes{grid-column:span 4}
 .c-ops{grid-column:span 5}.c-evol{grid-column:span 4}.c-etats{grid-column:span 3}
-.c-prets{grid-column:span 4}.c-activite{grid-column:span 8}
+.c-prets{grid-column:span 4}.c-villes{grid-column:span 4}.c-activite{grid-column:span 8}
 
 /* Histogramme par prestataire */
 .barres .plan{position:relative;height:250px;margin:8px 0 0 38px;border-top:1px solid var(--bord);background:linear-gradient(to top,var(--bord) 1px,transparent 1px) 0 0/100% 25%}

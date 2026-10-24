@@ -1,11 +1,11 @@
 import { ico, avec, demarrerDecoration } from './icons.js';
-const ICONE_MENU = { dashboard: 'dashboard', stocks: 'package', odoo: 'refresh', implantations: 'pin', ravitaillements: 'truck', transferts: 'swap', prets: 'undo', demandes: 'send', alertes: 'bell', historique: 'history', admin: 'sliders', import: 'database', super: 'shield' };
+const ICONE_MENU = { dashboard: 'dashboard', stocks: 'package', villes: 'building', odoo: 'refresh', implantations: 'pin', ravitaillements: 'truck', transferts: 'swap', prets: 'undo', demandes: 'send', alertes: 'bell', historique: 'history', admin: 'sliders', import: 'database', super: 'shield' };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => new Date().toISOString().slice(0, 10);
 const uuid = () => crypto.randomUUID();
 const fmtTs = (t) => (t ? new Date(t).toLocaleString('fr-FR') : '—');
-const TYPES = { RAVITAILLEMENT: 'Ravitaillement', IMPLANTATION: 'Implantation', TRANSFERT: 'Transfert', PRET: 'Prêt', RETOUR_PRET: 'Retour de prêt', ATTRIBUTION: 'Attribution', REGUL_TERRAIN: 'Régul. terrain', REGUL_ODOO: 'Régul. Odoo', MAJ_ODOO: 'MAJ stock Odoo', STOCK_INITIAL: 'Stock d\'ouverture', CONTREPASSATION: 'Correction (contrepassation)', REPORT_RAPPROCHEMENT: 'Report rapprochement' };
+const TYPES = { RAVITAILLEMENT: 'Ravitaillement', IMPLANTATION: 'Implantation', TRANSFERT: 'Transfert', PRET: 'Prêt', RETOUR_PRET: 'Retour de prêt', ATTRIBUTION: 'Attribution', REGUL_TERRAIN: 'Régul. terrain', REGUL_ODOO: 'Régul. Odoo', MAJ_ODOO: 'MAJ stock Odoo', STOCK_INITIAL: 'Stock d\'ouverture', CONTREPASSATION: 'Correction (contrepassation)', REPORT_RAPPROCHEMENT: 'Report rapprochement', RAVITAILLEMENT_VILLE: 'Ravitaillement (ville)', IMPLANTATION_VILLE: 'Implantation (ville)' };
 
 let me = null, page = 'dashboard', live = false, cache = {}, mobile = null;
 let sonOn = true;
@@ -61,7 +61,7 @@ function refreshPage() { clearTimeout(timer); timer = setTimeout(() => { if (me)
 
 // ---------- Squelette ----------
 const MENU = [
-  ['dashboard', 'Tableau de bord'], ['stocks', 'Stocks prestataires'], ['odoo', 'Mise à jour du stock Odoo', 'odoo_ref'],
+  ['dashboard', 'Tableau de bord'], ['stocks', 'Stocks prestataires'], ['villes', 'Villes de l\'intérieur'], ['odoo', 'Mise à jour du stock Odoo', 'odoo_ref'],
   ['implantations', 'Implantations journalières', 'implantation'], ['ravitaillements', 'Ravitaillements', 'ravitaillement'],
   ['transferts', 'Transferts', 'transfert'], ['prets', 'Prêts et restitutions'], ['demandes', 'Demandes et attributions'], ['alertes', 'Alertes'],
   ['historique', 'Historique'], ['admin', 'Paramètres', 'admin'], ['import', 'Import Excel', 'admin'], ['super', 'Super administration', 'super'],
@@ -92,13 +92,14 @@ async function monterMobile() {
 matchMedia('(max-width: 820px)').addEventListener('change', () => { try { if (localStorage.getItem('vue')) return; } catch {} if (me) location.reload(); });
 
 // Menu principal (groupe « Menu ») ; le reste forme le groupe « Général ».
-const GROUPE_MENU = ['dashboard', 'stocks', 'odoo', 'implantations', 'ravitaillements', 'transferts', 'prets', 'demandes', 'alertes', 'historique'];
+const GROUPE_MENU = ['dashboard', 'stocks', 'villes', 'odoo', 'implantations', 'ravitaillements', 'transferts', 'prets', 'demandes', 'alertes', 'historique'];
 const SOUS_TITRE = {
   dashboard: 'Vue d\'ensemble des stocks de poteaux, en direct.', stocks: 'Stock disponible chez chaque prestataire.', odoo: 'Référence du stock Odoo et son historique.',
   implantations: 'Les poteaux posés sont déduits du stock du prestataire.', ravitaillements: 'Livraisons de poteaux aux prestataires.', transferts: 'Mouvements de poteaux entre prestataires.',
   prets: 'Prêts aux superviseurs et restitutions.', demandes: 'Demandes des superviseurs et attributions de poteaux aux prestataires (sans retour).',
   alertes: 'Alertes de stock critique et notifications.', historique: 'Journal complet et immuable des opérations.',
   admin: 'Seuils d\'alerte et paramètres.', import: 'Importer des classeurs Excel.', super: 'Comptes, prestataires et audit.',
+  villes: 'Stock des villes de l\'intérieur, séparé de celui des prestataires.',
 };
 const initiales = (nom) => String(nom || '').split(/\s+/).filter(Boolean).slice(0, 2).map((m) => m[0]).join('').toUpperCase() || '?';
 
@@ -306,7 +307,7 @@ function anneau(stocks) {
   return `<div class="anneau" role="img" aria-label="${ok} prestataire(s) conforme(s) sur ${n}, ${vig} en vigilance, ${crit} critique(s)" style="--a:${a}%;--b:${b}%"><div><b>${ok}<small>/${n}</small></b><span>conformes</span></div></div>
     <ul class="legende"><li class="etat-CONFORME"><i></i>Conforme<b>${ok}</b></li><li class="etat-VIGILANCE"><i></i>Vigilance<b>${vig}</b></li><li class="etat-CRITIQUE"><i></i>Critique<b>${crit}</b></li></ul>`;
 }
-const ICONE_OPERATION = { IMPLANTATION: 'pin', RAVITAILLEMENT: 'truck', TRANSFERT: 'swap', PRET: 'undo', RETOUR_PRET: 'undo', ATTRIBUTION: 'send', MAJ_ODOO: 'refresh', REGUL_TERRAIN: 'sliders', REGUL_ODOO: 'sliders', CONTREPASSATION: 'x', STOCK_INITIAL: 'package' };
+const ICONE_OPERATION = { IMPLANTATION: 'pin', RAVITAILLEMENT: 'truck', TRANSFERT: 'swap', PRET: 'undo', RETOUR_PRET: 'undo', ATTRIBUTION: 'send', MAJ_ODOO: 'refresh', REGUL_TERRAIN: 'sliders', REGUL_ODOO: 'sliders', CONTREPASSATION: 'x', STOCK_INITIAL: 'package', RAVITAILLEMENT_VILLE: 'truck', IMPLANTATION_VILLE: 'pin' };
 
 const PAGES_DASHBOARD = async () => {
   const d = await api('/dashboard');
@@ -317,7 +318,7 @@ const PAGES_DASHBOARD = async () => {
        ${me.droits.includes('ravitaillement') ? `<button class="pri large" data-go="ravitaillements">${ico('truck')}Planifier un ravitaillement</button>` : ''}`
     : `<p class="vide-ok">${ico('check')}<span>Aucun stock critique.<small>Tous les prestataires sont au-dessus du seuil de ${d.seuils.critique} poteaux.</small></span></p>`;
   const operations = d.dernieres.slice(0, 6).map((x) => `<li><span class="tuile">${ico(ICONE_OPERATION[x.type] || 'file')}</span>
-      <div><b>${esc(TYPES[x.type] || x.type)}</b><small>${x.lignes.map((l) => `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join(' · ') || '—'}</small><small>${esc(x.date_op)} · ${esc(x.user_nom || '')}</small></div>
+      <div><b>${esc(TYPES[x.type] || x.type)}</b><small>${x.lignes.map((l) => `${esc(l.prestataire || l.ville || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}`).join(' · ') || '—'}</small><small>${esc(x.date_op)} · ${esc(x.user_nom || '')}</small></div>
       <span class="tag ${x.statut}">${x.statut === 'ANNULE' ? 'Annulée' : 'Valide'}</span></li>`).join('');
   const aujourdhui = new Date().toISOString().slice(0, 10);
   const activite = [
@@ -342,6 +343,8 @@ const PAGES_DASHBOARD = async () => {
       <section class="carte c-etats"><header><h3>${ico('layers')}États des stocks</h3></header>${anneau(d.stocks)}</section>
       <section class="carte sombre c-prets"><header><h3>${ico('undo')}Prêts en cours</h3><button class="rond clair" data-go="prets" aria-label="Ouvrir les prêts et restitutions">${ico('arrow-up-right')}</button></header>
         <p class="chiffre">${ind.prets_en_cours}</p><p class="pied">${ind.reste_a_restituer} poteau${ind.reste_a_restituer > 1 ? 'x' : ''} à restituer</p><div class="vague" aria-hidden="true"></div></section>
+      <section class="carte c-villes"><header><h3>${ico('building')}Villes de l'intérieur</h3><button class="rond" data-go="villes" aria-label="Ouvrir Villes de l'intérieur">${ico('arrow-up-right')}</button></header>
+        <p class="chiffre">${d.villes.total}</p><p class="pied">${d.villes.stocks.length} ville${d.villes.stocks.length > 1 ? 's' : ''} suivie${d.villes.stocks.length > 1 ? 's' : ''}${d.villes.critiques ? ` · ${d.villes.critiques} critique${d.villes.critiques > 1 ? 's' : ''}` : ''}</p></section>
       <section class="carte c-activite"><header><h3>${ico('calendar')}Activité</h3></header><div class="minis">${activite}</div></section>
     </div>`;
 };
@@ -362,6 +365,37 @@ const PAGES = {
       const x = s.find((p) => String(p.id) === b.dataset.ajuste);
       ajusterStock(x, Number(b.dataset.sens)).catch((er) => toast(er.message));
     }));
+  },
+
+  // Villes de l'intérieur : stock totalement séparé de celui des prestataires (aucun rapprochement entre les deux).
+  async villes(el) {
+    const vs = await api('/villes/stocks');
+    const canRav = me.droits.includes('ravitaillement'), canImp = me.droits.includes('implantation');
+    const actions = [...(canRav ? [['ravitaillement', 'Ravitaillement : livraison à une ville']] : []), ...(canImp ? [['implantation', 'Implantation : poteaux posés']] : [])];
+    const { page, nav } = pager(vs, 'pVilles');
+    el.innerHTML = (actions.length ? `<form class="form" id="f"><h3>Ravitaillement ou implantation</h3>
+      <label>Action</label><select name="action" id="act">${actions.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+      <div class="row"><div><label>Date</label><input name="date" type="date" value="${today()}" required></div><div><label>Quantité</label><input name="quantite" type="number" min="1" required></div></div>
+      <label>Ville</label><select name="ville_id" required><option value="">— choisir —</option>${vs.map((v) => `<option value="${v.id}">${esc(v.nom)} (${v.stock})</option>`).join('')}</select>
+      <label>Commentaire</label><input name="commentaire">
+      <p class="err" id="e"></p><button class="pri" id="fb">Enregistrer</button></form><br>` : '')
+      + table(['Ville', 'Stock disponible', 'État'], page.map((v) => [`<b>${esc(v.nom)}</b>`, v.stock, tagEtat(v.etat)]), 'Aucune ville enregistrée. Un super administrateur peut en ajouter dans Super administration.') + nav;
+    bindPager(el, () => PAGES.villes(el));
+    const f = $('#f');
+    if (!f) return;
+    let cle = uuid();
+    f.onsubmit = async (e) => {
+      e.preventDefault(); $('#e').textContent = '';
+      const b = Object.fromEntries(new FormData(f)); b.quantite = Number(b.quantite); b.cle = cle;
+      const action = $('#act').value, villeNom = vs.find((v) => String(v.id) === b.ville_id)?.nom;
+      if (!confirm(`${action === 'ravitaillement' ? 'Ravitailler' : 'Implanter'} ${b.quantite} poteau(x) ${action === 'ravitaillement' ? 'à' : 'pour'} ${villeNom} ?`)) return;
+      const btn = $('#fb'); btn.disabled = true;
+      try {
+        const r = await enregistrerControlantDoublon(action === 'ravitaillement' ? '/villes/ravitaillements' : '/villes/implantations', b);
+        if (!r) { btn.disabled = false; return; }
+        toast(r.doublon ? 'Déjà enregistré (doublon ignoré).' : 'Opération enregistrée.'); cle = uuid(); showPage();
+      } catch (er) { $('#e').textContent = er.message; btn.disabled = false; }
+    };
   },
 
   async odoo(el) {
@@ -634,7 +668,7 @@ const PAGES = {
   async import(el) { pageImportExcel(el); },
   async super(el) {
     const tab = cache.superTab || 'comptes';
-    el.innerHTML = `<div class="filters" id="tabs">${[['comptes', 'users', 'Comptes'], ['prestataires', 'building', 'Prestataires'], ['sessions', 'monitor', 'Sessions actives'], ['connexions', 'lock', 'Audit des connexions'], ['actions', 'file', 'Journal des actions']]
+    el.innerHTML = `<div class="filters" id="tabs">${[['comptes', 'users', 'Comptes'], ['prestataires', 'building', 'Prestataires'], ['villes', 'building', 'Villes de l\'intérieur'], ['sessions', 'monitor', 'Sessions actives'], ['connexions', 'lock', 'Audit des connexions'], ['actions', 'file', 'Journal des actions']]
       .map(([k, i, t]) => `<button data-t="${k}" class="${k === tab ? 'pri' : ''}">${ico(i)}${t}</button>`).join('')}</div><div id="sp"></div>`;
     el.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { cache.superTab = b.dataset.t; PAGES.super(el); }));
     const sp = $('#sp'), roles = ['super_admin', 'admin'];
@@ -660,6 +694,14 @@ const PAGES = {
       $('#np').onsubmit = async (e) => { e.preventDefault(); try { await api('/prestataires', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Prestataire ajouté.'); PAGES.super(el); } catch (er) { toast(er.message); } };
       sp.querySelectorAll('[data-pa]').forEach((b) => (b.onclick = async () => { try { await api('/prestataires/' + b.dataset.pa, { method: 'PATCH', body: { actif: b.dataset.v === '1' } }); PAGES.super(el); } catch (er) { toast(er.message); } }));
       sp.querySelectorAll('[data-pn]').forEach((b) => (b.onclick = async () => { const n = prompt('Nouveau nom :', b.dataset.nom); if (!n) return; try { await api('/prestataires/' + b.dataset.pn, { method: 'PATCH', body: { nom: n } }); PAGES.super(el); } catch (er) { toast(er.message); } }));
+    } else if (tab === 'villes') {
+      const vl = await api('/villes'); const { page: pvl, nav: nvl } = pager(vl, 'pVillesAdmin');
+      sp.innerHTML = table(['Nom', 'Actif', ''], pvl.map((v) => [esc(v.nom), v.actif ? 'oui' : 'non', `<button data-va="${v.id}" data-v="${v.actif ? 0 : 1}">${v.actif ? 'Désactiver' : 'Réactiver'}</button> <button data-vn="${v.id}" data-nom="${esc(v.nom)}">Renommer</button>`])) + nvl
+        + `<form class="filters" id="nv" style="margin-top:10px"><input name="nom" placeholder="Nouvelle ville" required><button class="pri">Ajouter</button></form><p class="live">Stock totalement séparé de celui des prestataires. Une ville ne peut être désactivée que si son stock est à zéro. Rien n'est supprimé.</p>`;
+      bindPager(sp, () => PAGES.super(el));
+      $('#nv').onsubmit = async (e) => { e.preventDefault(); try { await api('/villes', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Ville ajoutée.'); PAGES.super(el); } catch (er) { toast(er.message); } };
+      sp.querySelectorAll('[data-va]').forEach((b) => (b.onclick = async () => { try { await api('/villes/' + b.dataset.va, { method: 'PATCH', body: { actif: b.dataset.v === '1' } }); PAGES.super(el); } catch (er) { toast(er.message); } }));
+      sp.querySelectorAll('[data-vn]').forEach((b) => (b.onclick = async () => { const n = prompt('Nouveau nom :', b.dataset.nom); if (!n) return; try { await api('/villes/' + b.dataset.vn, { method: 'PATCH', body: { nom: n } }); PAGES.super(el); } catch (er) { toast(er.message); } }));
     } else if (tab === 'sessions') {
       const ss = await api('/audit/sessions'); const { page: pss, nav: nss } = pager(ss, 'pSessions');
       sp.innerHTML = table(['Utilisateur', 'E-mail', 'Rôle', 'Sessions', 'Expire'], pss.map((x) => [esc(x.nom), esc(x.email), esc(x.role), x.sessions, fmtTs(x.expires)]), 'Aucune session active.') + nss;
@@ -773,7 +815,7 @@ function histTable(ops, withActions) {
       const ligne = [o.id, `${esc(o.date_op)}<br><small>${fmtTs(o.ts)}</small>`, technique ? '<small>Annulation technique</small>' : esc(TYPES[o.type] || o.type),
         o.lignes.map((l) => {
           const anc = avant?.get(`${l.scope}:${l.prestataire_id ?? ''}`);
-          return `${esc(l.prestataire || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}${anc !== undefined && anc !== l.delta ? ` <small>(était ${anc > 0 ? '+' : ''}${anc})</small>` : ''}`;
+          return `${esc(l.prestataire || l.ville || 'Odoo')} ${l.delta > 0 ? '+' : ''}${l.delta}${anc !== undefined && anc !== l.delta ? ` <small>(était ${anc > 0 ? '+' : ''}${anc})</small>` : ''}`;
         }).join('<br>') || '—',
         (corrige && avantApresGlobal(o)) || o.lignes.map((l) => `${l.avant} → ${l.apres}`).join('<br>') || '—', esc(o.user_nom || ''), `<span class="tag ${o.statut}">${o.statut}</span>`,
         (corrige ? `<b>Enregistrement modifié</b><br>` : '') + esc(technique ? '' : o.commentaire || '')
@@ -792,7 +834,7 @@ function bindCancel() {
 
 // Fiche de détail d'une opération (Suivi quotidien / Historique) : lecture seule, aucune donnée inventée, uniquement ce qui est réellement enregistré.
 function detailOperation(o) {
-  const poteaux = o.lignes.filter((l) => l.scope === 'TERRAIN').reduce((a, l) => a + Math.abs(l.delta), 0);
+  const poteaux = o.lignes.filter((l) => l.scope === 'TERRAIN' || l.scope === 'VILLE').reduce((a, l) => a + Math.abs(l.delta), 0);
   const dlg = document.createElement('dialog');
   dlg.className = 'dlg-mod';
   dlg.innerHTML = `<div class="form"><h3>Opération n°${o.id} · ${esc(TYPES[o.type] || o.type)}</h3>
@@ -803,7 +845,7 @@ function detailOperation(o) {
       <dt>Enregistrée par</dt><dd>${esc(o.user_nom || '—')}</dd>
       ${o.commentaire ? `<dt>Commentaire</dt><dd>${esc(o.commentaire)}</dd>` : ''}</dl>
     <h3 style="margin-top:14px">Détail par prestataire</h3>
-    ${table(['Prestataire', 'Variation', 'Avant', 'Après'], o.lignes.map((l) => [esc(l.prestataire || 'Odoo'), `${l.delta > 0 ? '+' : ''}${l.delta}`, l.avant, l.apres]))}
+    ${table(['Prestataire', 'Variation', 'Avant', 'Après'], o.lignes.map((l) => [esc(l.prestataire || l.ville || 'Odoo'), `${l.delta > 0 ? '+' : ''}${l.delta}`, l.avant, l.apres]))}
     <div class="filters" style="margin-top:14px"><button type="button" id="dfx">Fermer</button></div></div>`;
   document.body.append(dlg); dlg.showModal();
   dlg.querySelector('#dfx').onclick = () => { dlg.close(); dlg.remove(); };
