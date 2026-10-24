@@ -415,13 +415,16 @@ const PAGES = {
   async prets(el) {
     const [prets, activites] = await Promise.all([api('/prets'), api('/activites')]);
     const canPret = me.droits.includes('pret'), canRet = me.droits.includes('retour');
-    const ouverts = prets.filter((p) => p.statut === 'EN COURS');
+    const dossier = cache.pretDossier || null; // nom du superviseur ouvert, ou null pour la liste des dossiers
+    const ouvertsTous = prets.filter((p) => p.statut === 'EN COURS');
+    const ouverts = dossier ? ouvertsTous.filter((p) => p.beneficiaire === dossier) : ouvertsTous;
+    const noms = [...new Set(prets.map((p) => p.beneficiaire))].sort((a, b) => a.localeCompare(b));
     const actions = [...(canPret ? [['pret', 'Prêt : sortie de poteaux']] : []), ...(canRet ? [['retour', 'Restitution : retour de poteaux']] : [])];
-    el.innerHTML = (actions.length ? `<form class="form" id="f"><h3 id="ft">Prêt ou restitution</h3>
+    const form = actions.length ? `<form class="form" id="f"><h3 id="ft">Prêt ou restitution</h3>
       <label>Action</label><select name="action" id="act">${actions.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
       <div id="b-pret">
         <div class="row"><div><label>Date</label><input name="date" type="date" value="${today()}" required></div><div><label>Quantité</label><input name="quantite" type="number" min="1" required></div></div>
-        <label>Bénéficiaire (superviseur)</label><input name="beneficiaire" required>
+        <label>Bénéficiaire (superviseur)</label><input name="beneficiaire" list="pret-sup-liste" value="${esc(dossier || '')}" required><datalist id="pret-sup-liste">${noms.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
         <label>Activité</label><select name="activite" required><option value="">Choisir l'activité…</option>${activites.map((a) => `<option>${esc(a)}</option>`).join('')}</select>
         <label>Source du stock</label><select name="source"><option value="ODOO">Stock Odoo (déduit d'Odoo)</option><option value="AUTRE">Autre (aucun effet sur les stocks suivis)</option></select>
         <label>Commentaire</label><input name="commentaire">
@@ -431,10 +434,44 @@ const PAGES = {
         <div class="row"><div><label>Date de restitution</label><input name="r_date" type="date" value="${today()}" required></div><div><label id="rq-l">Quantité restituée</label><input name="r_quantite" id="rq" type="number" min="1" required></div></div>
         <label>Commentaire</label><input name="r_commentaire">` : '<p class="live">Aucun prêt en cours : il n\'y a rien à restituer.</p>'}
       </div>
-      <p class="err" id="e"></p><button class="pri" id="fb">Enregistrer le prêt</button></form><br>` : '')
-      + table(['Référence', 'Date', 'Bénéficiaire', 'Activité', 'Prêté', 'Restitué', 'Reste à restituer', 'Statut', 'Actions'],
-        prets.map((p) => [p.ref, p.date_pret, esc(p.beneficiaire), esc(p.activite || ''), p.quantite, p.restitue, `<b>${p.reste}</b>`, p.statut,
-          canRet && p.statut === 'EN COURS' ? `<button data-r="${p.id}">Restitution</button>` : '']));
+      <p class="err" id="e"></p><button class="pri" id="fb">Enregistrer le prêt</button></form><br>` : '';
+
+    if (!dossier) {
+      // ---------- Liste des dossiers (un par superviseur) ----------
+      const parSuperviseur = new Map();
+      for (const p of prets) {
+        const d = parSuperviseur.get(p.beneficiaire) ?? { nom: p.beneficiaire, n: 0, prete: 0, restitue: 0, reste: 0, derniere: p.date_pret };
+        d.n++; d.prete += p.quantite; d.restitue += p.restitue; d.reste += p.reste;
+        if (p.date_pret > d.derniere) d.derniere = p.date_pret;
+        parSuperviseur.set(p.beneficiaire, d);
+      }
+      const dossiers = [...parSuperviseur.values()].sort((a, b) => b.reste - a.reste || a.nom.localeCompare(b.nom));
+      const totalReste = dossiers.reduce((s, d) => s + d.reste, 0);
+      const { page, nav } = pager(dossiers, 'pPretsDossiers');
+      el.innerHTML = form
+        + (totalReste ? `<p class="live">${dossiers.filter((d) => d.reste > 0).length} superviseur(s) avec un solde en cours · <b>${totalReste}</b> poteau(x) au total à restituer.</p>` : '<p class="live">Aucun solde en cours : tous les prêts sont soldés.</p>')
+        + table(['Superviseur', 'Prêts', 'Prêté', 'Restitué', 'Reste à restituer', 'Dernier prêt', ''],
+          page.map((d) => [esc(d.nom), d.n, d.prete, d.restitue, d.reste > 0 ? `<b>${d.reste}</b>` : '0', d.derniere, `<button data-dossier="${esc(d.nom)}">${ico('file')}Ouvrir le dossier</button>`]), 'Aucun prêt enregistré.')
+        + nav;
+      bindPager(el, () => PAGES.prets(el));
+      el.querySelectorAll('[data-dossier]').forEach((b) => (b.onclick = () => { cache.pretDossier = b.dataset.dossier; cache.pPrets = 1; showPage(); }));
+    } else {
+      // ---------- Dossier d'un superviseur ----------
+      const mesPrets = prets.filter((p) => p.beneficiaire === dossier);
+      const totaux = mesPrets.reduce((a, p) => ({ prete: a.prete + p.quantite, restitue: a.restitue + p.restitue, reste: a.reste + p.reste }), { prete: 0, restitue: 0, reste: 0 });
+      const { page, nav } = pager(mesPrets, 'pPrets');
+      el.innerHTML = `<button type="button" id="pret-retour">${ico('chevron-left')}Tous les superviseurs</button>
+        <h3 style="margin:10px 0 0">${esc(dossier)}</h3>
+        <dl class="faits"><div><dd>${totaux.prete}</dd><dt>${ico('truck')}poteaux prêtés</dt></div><div><dd>${totaux.restitue}</dd><dt>${ico('undo')}poteaux restitués</dt></div><div><dd${totaux.reste > 0 ? ' style="color:var(--bad)"' : ''}>${totaux.reste}</dd><dt>${ico('alert')}reste à restituer</dt></div></dl>
+        ` + form
+        + table(['Référence', 'Date', 'Activité', 'Prêté', 'Restitué', 'Reste à restituer', 'Statut', 'Actions'],
+          page.map((p) => [p.ref, p.date_pret, esc(p.activite || ''), p.quantite, p.restitue, `<b>${p.reste}</b>`, p.statut,
+            canRet && p.statut === 'EN COURS' ? `<button data-r="${p.id}">Restitution</button>` : '']))
+        + nav;
+      bindPager(el, () => PAGES.prets(el));
+      $('#pret-retour').onclick = () => { cache.pretDossier = null; showPage(); };
+    }
+
     const f = $('#f');
     if (!f) return;
     const act = $('#act'), rp = $('#rp'), rq = $('#rq');
