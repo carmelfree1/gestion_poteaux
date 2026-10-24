@@ -78,6 +78,12 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
   // ---------- Calcul des stocks (toujours depuis le journal) ----------
   const stockPrest = async (id) =>
     (await db.get("SELECT COALESCE(SUM(delta),0) s FROM lignes WHERE scope='TERRAIN' AND prestataire_id=?", id)).s;
+  // Stock tel qu'il était à une date donnée (ne compte que les opérations datées ce jour-là ou avant) : nécessaire pour une saisie ou un import
+  // antidaté, où le stock total ACTUEL (qui inclut des opérations plus récentes) n'a aucun sens comme point de départ.
+  // STOCK_INITIAL (stock d'ouverture) est toujours daté du jour de sa saisie, quelle que soit l'ancienneté réelle du stock qu'il représente :
+  // il doit donc toujours compter, même pour une date antérieure à sa propre date_op.
+  const stockPrestADate = async (id, date) =>
+    (await db.get("SELECT COALESCE(SUM(l.delta),0) s FROM lignes l JOIN ops o ON o.id=l.op_id WHERE l.scope='TERRAIN' AND l.prestataire_id=? AND (o.date_op<=? OR o.type='STOCK_INITIAL')", id, date)).s;
   const currentRef = () => db.get('SELECT * FROM refs_odoo ORDER BY id DESC LIMIT 1');
   async function odooState() {
     const ref = await currentRef();
@@ -115,7 +121,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     if (similaires.length) refuserDoublon(similaires.map((p) => ({ id: p.id, ref: p.ref, ts: p.ts, user_nom: p.user_nom })));
   }
 
-  async function applyOp({ type, cle, date, commentaire, doc, user, lignes, allowNegative = false, pret_id = null, op_origine = null, controle = null, demande_id = null }, pending) {
+  async function applyOp({ type, cle, date, commentaire, doc, user, lignes, allowNegative = false, dateAware = false, pret_id = null, op_origine = null, controle = null, demande_id = null }, pending) {
     if (cle) {
       const dup = await db.get('SELECT id FROM ops WHERE cle=?', cle);
       if (dup) return { op_id: dup.id, doublon: true };
@@ -128,7 +134,9 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     for (const l of lignes) {
       let avant, nom, refId = null;
       if (l.scope === 'TERRAIN') {
-        avant = await stockPrest(l.prestataire_id);
+        // dateAware : le stock de référence est celui à la date de l'opération, pas le total actuel (qui inclut des opérations plus récentes,
+        // sans aucun sens comme point de départ pour une saisie ou un import antidaté — voir stockPrestADate).
+        avant = dateAware ? await stockPrestADate(l.prestataire_id, date) : await stockPrest(l.prestataire_id);
         nom = (await db.get('SELECT nom FROM prestataires WHERE id=?', l.prestataire_id)).nom;
       } else {
         const o = await odooState();
@@ -188,7 +196,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     const forcer = b.forcer_anomalie === true && peutModifier(user);
     const commentaire = [txt(b.commentaire, 500, 'Le commentaire'), forcer ? 'Import de rattrapage : stock théorique négatif au moment de l\'import (anomalie connue, à rapprocher).' : null].filter(Boolean).join(' – ') || null;
     return run((pend) => applyOp({
-      type: 'IMPLANTATION', controle: b, cle: b.cle, date, user, commentaire, allowNegative: forcer,
+      type: 'IMPLANTATION', controle: b, cle: b.cle, date, user, commentaire, allowNegative: forcer, dateAware: true,
       lignes: [{ scope: 'TERRAIN', prestataire_id: p.id, delta: -q }],
     }, pend));
   }

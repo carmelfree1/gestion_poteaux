@@ -120,3 +120,40 @@ test('API : import de rattrapage (autoriser_anomalies) – réservé au compte d
     assert.match(opC.commentaire, /Import de rattrapage.*anomalie connue/);
   } finally { server.close(); }
 });
+
+test("API : un import antidaté se valide contre le stock à LA DATE DE LA LIGNE, jamais contre le stock actuel (des opérations plus récentes, hors du fichier, ne doivent pas le fausser)", async () => {
+  const db = await baseVide();
+  await creerComptes(db, { super_admin: 'motdepasse-super', admin: 'motdepasse-admin' });
+  await importer(db, JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)))); // PRESTA A 60, B 300, C 8
+  const { server } = createApp(db);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const r = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@local.test', mot_de_passe: 'motdepasse-admin' }) });
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  const appel = async (chemin, methode, corps) => {
+    const x = await fetch(base + '/api' + chemin, { method: methode, headers: { 'Content-Type': 'application/json', cookie }, body: corps ? JSON.stringify(corps) : undefined });
+    return { status: x.status, data: await x.json().catch(() => null) };
+  };
+  const stockA = async () => Number((await db.get("SELECT COALESCE(SUM(l.delta),0) s FROM prestataires p LEFT JOIN lignes l ON l.prestataire_id=p.id AND l.scope='TERRAIN' WHERE p.nom='PRESTA A' GROUP BY p.nom")).s);
+  try {
+    const a = (await appel('/stocks')).data.find((s) => s.nom === 'PRESTA A').id;
+    // Une implantation RÉCENTE (datée d'aujourd'hui, hors du fichier de rattrapage) consomme une grande partie du stock ACTUEL de PRESTA A.
+    assert.equal((await appel('/implantations', 'POST', { prestataire_id: a, quantite: 50, cle: 'recente-1' })).status, 200);
+    assert.equal(await stockA(), 10, 'stock actuel très réduit par cette opération récente, sans rapport avec le fichier');
+
+    // Le fichier de rattrapage implante PRESTA A les 1er et 3 février 2026 (35 puis 10) : bien AVANT l'opération récente.
+    // Avec l'ancien calcul (stock ACTUEL comme point de départ), 10 - 35 aurait été refusé pour stock insuffisant alors que
+    // le stock réel au 1er février (60, avant l'opération récente) le permettait largement.
+    const x = await fetch(`${base}/api/import/excel?type=implantations&mode=apercu&date=2026-02-04`, { method: 'POST', headers: { 'Content-Type': TYPE, cookie }, body: XLSX });
+    const ap = await x.json();
+    const lignesA = ap.mouvements.filter((m) => m.prestataire === 'PRESTA A');
+    assert.deepEqual(lignesA.map((m) => m.statut), ['ok', 'ok'], "aucune des deux lignes n'est refusée : validées contre le stock à leur propre date");
+    assert.deepEqual(lignesA.map((m) => m.stock_apres), [25, 15], 'stock simulé à la date de chaque ligne (60-35=25, puis 25-10=15), pas depuis le stock actuel (10)');
+
+    const imp = await fetch(`${base}/api/import/excel?type=implantations&mode=importer&date=2026-02-04`, { method: 'POST', headers: { 'Content-Type': TYPE, cookie }, body: XLSX });
+    assert.equal((await imp.json()).resume.importees, 4); // A (x2), B, C (D reste inconnu)
+    // Stock final = 60 (initial) - 50 (récente) - 35 - 10 (rattrapage) = -35 : reflète fidèlement la réalité chronologique complète,
+    // même si cela révèle après coup que l'opération récente avait, elle, été saisie sur un stock déjà insuffisant.
+    assert.equal(await stockA(), -35);
+  } finally { server.close(); }
+});

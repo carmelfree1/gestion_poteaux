@@ -139,21 +139,38 @@ export async function apercu(db, data, { autoriserAnomalies = false } = {}) {
   const odoo = data.odoo && data.odoo.valeur !== undefined && data.odoo.date_releve
     ? { ...data.odoo, statut: (await dejaCle('import:odoo:' + data.odoo.date_releve)) ? 'deja_importe' : 'ok' }
     : data.odoo ? { ...data.odoo, statut: 'incomplet' } : null;
-  // Simulation du stock de chaque prestataire, dans l'ordre exact de l'import : une implantation qui le ferait passer sous zéro sera refusée.
-  const stock = new Map((await db.all("SELECT p.nom, COALESCE(SUM(l.delta),0) AS s FROM prestataires p LEFT JOIN lignes l ON l.prestataire_id=p.id AND l.scope='TERRAIN' GROUP BY p.nom")).map((x) => [x.nom, Number(x.s)]));
-  for (const p of prestataires) if (p.statut === 'ok') stock.set(p.nom, (stock.get(p.nom) ?? 0) + p.stock_initial);
+  // Simulation du stock de chaque prestataire. Pour un import d'implantations (souvent antidaté, parfois sur plusieurs jours), le stock ACTUEL
+  // (qui inclut des opérations plus récentes que les dates du fichier) n'a aucun sens comme point de départ : on utilise le stock tel qu'il était
+  // à la date de chaque ligne (voir stockPrestADate côté service), pas le total d'aujourd'hui.
+  const dateAware = data.mode === 'implantations';
+  let stock, existantADate;
+  if (dateAware) {
+    // STOCK_INITIAL est toujours daté du jour de sa saisie (pas de l'ancienneté réelle du stock) : il compte pour toute date.
+    const historique = await db.all(`SELECT p.nom, o.date_op date, o.type, l.delta FROM lignes l JOIN ops o ON o.id=l.op_id JOIN prestataires p ON p.id=l.prestataire_id WHERE l.scope='TERRAIN' ORDER BY o.date_op`);
+    const parPresta = new Map();
+    for (const h of historique) { if (!parPresta.has(h.nom)) parPresta.set(h.nom, []); parPresta.get(h.nom).push(h); }
+    existantADate = (nom, date) => (parPresta.get(nom) ?? []).reduce((s, h) => (h.date <= date || h.type === 'STOCK_INITIAL' ? s + Number(h.delta) : s), 0);
+    stock = new Map(); // ne contient que la part « nouvelle » déjà appliquée dans cette simulation, par prestataire
+  } else {
+    stock = new Map((await db.all("SELECT p.nom, COALESCE(SUM(l.delta),0) AS s FROM prestataires p LEFT JOIN lignes l ON l.prestataire_id=p.id AND l.scope='TERRAIN' GROUP BY p.nom")).map((x) => [x.nom, Number(x.s)]));
+    for (const p of prestataires) if (p.statut === 'ok') stock.set(p.nom, (stock.get(p.nom) ?? 0) + p.stock_initial);
+  }
   const vus = new Set(), lignes = [];
   for (const m of data.mouvements) {
     const signature = [m.date, m.prestataire, m.type, m.quantite].join('|');
     let statut = !existants.has(m.prestataire) && !declares.has(m.prestataire) ? 'prestataire_inconnu' : vus.has(signature) ? 'doublon_fichier' : (await dejaCle(`import:mvt:${signature}`)) ? 'deja_importe' : 'ok';
     let stock_apres;
     if (statut === 'ok') {
-      const avant = stock.get(m.prestataire) ?? 0, apres = avant + (m.type === 'RAVITAILLEMENT' ? m.quantite : -m.quantite);
+      const delta = m.type === 'RAVITAILLEMENT' ? m.quantite : -m.quantite;
+      // dateAware : « stock » ne porte ici que la part déjà appliquée des NOUVEAUX mouvements de cette simulation ; l'existant (en base) est
+      // relu à la date de la ligne via existantADate, jamais depuis le total actuel.
+      const avant = dateAware ? existantADate(m.prestataire, m.date) + (stock.get(m.prestataire) ?? 0) : stock.get(m.prestataire) ?? 0;
+      const apres = avant + delta;
       if (apres < 0) {
         // Autorisé uniquement pour un import de rattrapage (implantations) : importé quand même comme anomalie connue, la simulation continue avec ce stock négatif.
-        if (autoriserAnomalies && data.mode === 'implantations') { statut = 'ok_anomalie'; stock.set(m.prestataire, apres); stock_apres = apres; }
+        if (autoriserAnomalies && dateAware) { statut = 'ok_anomalie'; stock.set(m.prestataire, (stock.get(m.prestataire) ?? 0) + delta); stock_apres = apres; }
         else statut = 'stock_insuffisant';
-      } else { stock.set(m.prestataire, apres); stock_apres = apres; }
+      } else { stock.set(m.prestataire, (stock.get(m.prestataire) ?? 0) + delta); stock_apres = apres; }
     }
     vus.add(signature);
     lignes.push({ ...m, statut, ...(stock_apres !== undefined ? { stock_apres } : {}) });
