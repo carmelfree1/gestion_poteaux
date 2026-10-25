@@ -99,6 +99,8 @@ export function analyserImplantations(buffer, dateDefaut = null) {
   const cp = tete.findIndex((c) => /prestataire|partenaire/.test(norm(c)));
   const cq = tete.some((c) => /implante|implantation/.test(norm(c)) && estQuantite(c)) ? tete.findIndex((c) => /implante|implantation/.test(norm(c)) && estQuantite(c)) : tete.findIndex(estQuantite);
   const cd = tete.findIndex((c) => /^date/.test(norm(c))), ct = tete.findIndex((c) => /^type/.test(norm(c))), cc = tete.findIndex((c) => /commentaire|remarque|observation/.test(norm(c)));
+  // « Dossiers traités » : colonne obligatoire (distincte du nombre de poteaux), comme dans le formulaire de saisie.
+  const cdt = tete.findIndex((c) => /dossier/.test(norm(c)));
   const groupes = new Map();
   for (let i = h + 1; i < f.lignes.length; i++) {
     const l = f.lignes[i], ligne = i + 1;
@@ -109,10 +111,12 @@ export function analyserImplantations(buffer, dateDefaut = null) {
     if (brut === undefined || brut === null || brut === '' || brut === 0) continue; // rien implanté ce jour-là
     if (ct >= 0 && texte(l[ct]) && !/^implant/.test(norm(l[ct]))) { sortie.anomalies.push({ feuille: f.nom, ligne, raison: `ligne ignorée : type « ${texte(l[ct])} » (seules les implantations sont importées)` }); continue; }
     const date = cd >= 0 && l[cd] !== undefined && l[cd] !== '' ? enDate(l[cd]) : defaut, q = enEntier(brut);
-    const raison = !p ? 'prestataire manquant' : !date ? (cd >= 0 && l[cd] ? 'date illisible' : 'date manquante (indiquez une date par défaut)') : !(q > 0) ? 'quantité négative ou non entière' : null;
+    const dtBrut = cdt >= 0 ? l[cdt] : undefined, dt = enEntier(dtBrut);
+    const raison = !p ? 'prestataire manquant' : !date ? (cd >= 0 && l[cd] ? 'date illisible' : 'date manquante (indiquez une date par défaut)') : !(q > 0) ? 'quantité négative ou non entière'
+      : cdt < 0 ? 'colonne « Dossiers traités » introuvable (obligatoire)' : (dtBrut === undefined || dtBrut === null || dtBrut === '') ? 'dossiers traités manquant' : dt === null || dt < 0 ? 'dossiers traités invalide (entier positif ou nul attendu)' : null;
     if (raison) { sortie.anomalies.push({ feuille: f.nom, ligne, raison }); continue; }
-    const cle = date + '|' + p, g = groupes.get(cle) ?? { ligne, date, prestataire: p, type: 'IMPLANTATION', quantite: 0, commentaires: [], lignes: 0 };
-    g.quantite += q; g.lignes++; const c = cc >= 0 ? texte(l[cc]) : ''; if (c && !g.commentaires.includes(c)) g.commentaires.push(c);
+    const cle = date + '|' + p, g = groupes.get(cle) ?? { ligne, date, prestataire: p, type: 'IMPLANTATION', quantite: 0, dossiers_traites: 0, commentaires: [], lignes: 0 };
+    g.quantite += q; g.dossiers_traites += dt; g.lignes++; const c = cc >= 0 ? texte(l[cc]) : ''; if (c && !g.commentaires.includes(c)) g.commentaires.push(c);
     groupes.set(cle, g);
   }
   sortie.mouvements = [...groupes.values()].sort((a, b) => a.date.localeCompare(b.date) || a.ligne - b.ligne)

@@ -9,6 +9,7 @@ import { baseVide, fermerBase } from './helpers.js';
 after(fermerBase);
 const XLSX = readFileSync(new URL('./fixture_implantations.xlsx', import.meta.url));
 const CLASSEUR_MOUVEMENTS = readFileSync(new URL('./fixture.xlsx', import.meta.url));
+const XLSX_SANS_DOSSIERS = readFileSync(new URL('./fixture_implantations_sans_dossiers.xlsx', import.meta.url));
 const TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 test('implantations : lecture, lignes additionnées par prestataire et par date, lignes vides ou nulles ignorées', () => {
@@ -17,6 +18,8 @@ test('implantations : lecture, lignes additionnées par prestataire et par date,
   assert.deepEqual(r.mouvements.map((m) => [m.date, m.prestataire, m.quantite]), [
     ['2026-02-01', 'PRESTA A', 35], ['2026-02-01', 'PRESTA B', 40], ['2026-02-01', 'PRESTA C', 12], ['2026-02-02', 'PRESTA D', 5], ['2026-02-03', 'PRESTA A', 10], ['2026-02-04', 'PRESTA B', 7]]);
   assert.ok(r.mouvements.every((m) => m.type === 'IMPLANTATION'));
+  // Dossiers traités : obligatoire, additionné comme la quantité quand des lignes sont regroupées (2 + 1 pour PRESTA A le 2026-02-01).
+  assert.deepEqual(r.mouvements.map((m) => m.dossiers_traites), [3, 4, 3, 1, 2, 1]);
   assert.match(r.mouvements[0].commentaire, /chantier 1 \/ chantier 2 – 2 lignes additionnées/);
   assert.deepEqual(r.anomalies.map((a) => a.ligne), [12], 'seule la quantité négative est une anomalie (zéro, vide et TOTAL sont ignorés)');
   // Sans date par défaut, la ligne sans date devient une anomalie
@@ -32,7 +35,15 @@ test('implantations : lecture, lignes additionnées par prestataire et par date,
 test('implantations : un classeur « mouvements » donne uniquement ses implantations (les ravitaillements sont signalés)', () => {
   const r = analyserImplantations(CLASSEUR_MOUVEMENTS, '2026-03-01');
   assert.ok(r.mouvements.length > 0 && r.mouvements.every((m) => m.type === 'IMPLANTATION'));
+  assert.ok(r.mouvements.every((m) => Number.isInteger(m.dossiers_traites)));
   assert.ok(r.anomalies.some((a) => /ravitaillement|Ravitaillement/.test(a.raison) || /type/.test(a.raison)));
+});
+
+test('implantations : colonne « Dossiers traités » obligatoire — absente, tout le fichier est rejeté, rien n\'est inventé', () => {
+  const r = analyserImplantations(XLSX_SANS_DOSSIERS, '2026-02-01');
+  assert.equal(r.mouvements.length, 0);
+  assert.equal(r.anomalies.length, 1);
+  assert.match(r.anomalies[0].raison, /Dossiers traités.*obligatoire/);
 });
 
 test("API : l'import d'implantations déduit le stock de chaque prestataire, prévient du stock insuffisant, alerte et ne double rien", async () => {
