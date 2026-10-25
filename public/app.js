@@ -299,6 +299,19 @@ function barres(stocks, seuils) {
     <div class="noms">${stocks.map((s) => `<span title="${esc(s.nom)}">${esc(s.nom)}</span>`).join('')}</div>
     <p class="live legende-b"><span class="pt etat-CONFORME"></span>Conforme <span class="pt etat-VIGILANCE"></span>Vigilance (jusqu'à ${seuils.vigilance}) <span class="pt etat-CRITIQUE"></span>Critique (jusqu'à ${seuils.critique})</p></div>`;
 }
+// Même principe que barres(), pour les villes de l'intérieur (stock totalement séparé des prestataires) : aucune navigation
+// vers l'historique des prestataires (data-ville, pas data-presta), ouvre juste la page Villes de l'intérieur.
+function barresVilles(stocks, seuils) {
+  const max = Math.max(seuils.vigilance * 1.6, ...stocks.map((s) => s.stock), 1), haut = Math.ceil(max / 50) * 50;
+  const pos = (v) => Math.min(100, Math.max(0, v / haut * 100));
+  const graduations = [0, 0.25, 0.5, 0.75, 1].map((k) => `<span style="bottom:${k * 100}%">${Math.round(haut * k)}</span>`).join('');
+  return `<div class="barres" role="group" aria-label="Stock par ville de l'intérieur, avec les seuils critique (${seuils.critique}) et vigilance (${seuils.vigilance})">
+    <div class="plan"><div class="graduations" aria-hidden="true">${graduations}</div>
+      <i class="seuil crit" style="bottom:${pos(seuils.critique)}%"><b>${seuils.critique}</b></i><i class="seuil vig" style="bottom:${pos(seuils.vigilance)}%"><b>${seuils.vigilance}</b></i>
+      <div class="cols">${stocks.map((s) => `<button type="button" class="col etat-${s.etat}" data-go="villes" title="${esc(s.nom)} : ${s.stock} poteaux, ${ETAT_TXT[s.etat]} · voir les villes de l'intérieur"><span class="v">${s.stock}</span><i style="height:${pos(Math.max(s.stock, 0))}%"></i></button>`).join('')}</div></div>
+    <div class="noms">${stocks.map((s) => `<span title="${esc(s.nom)}">${esc(s.nom)}</span>`).join('')}</div>
+    <p class="live legende-b"><span class="pt etat-CONFORME"></span>Conforme <span class="pt etat-VIGILANCE"></span>Vigilance (jusqu'à ${seuils.vigilance}) <span class="pt etat-CRITIQUE"></span>Critique (jusqu'à ${seuils.critique})</p></div>`;
+}
 // Anneau des états : part des prestataires conformes / en vigilance / critiques.
 function anneau(stocks) {
   const n = stocks.length, c = (e) => stocks.filter((s) => s.etat === e).length;
@@ -343,8 +356,11 @@ const PAGES_DASHBOARD = async () => {
       <section class="carte c-etats"><header><h3>${ico('layers')}États des stocks</h3></header>${anneau(d.stocks)}</section>
       <section class="carte sombre c-prets"><header><h3>${ico('undo')}Prêts en cours</h3><button class="rond clair" data-go="prets" aria-label="Ouvrir les prêts et restitutions">${ico('arrow-up-right')}</button></header>
         <p class="chiffre">${ind.prets_en_cours}</p><p class="pied">${ind.reste_a_restituer} poteau${ind.reste_a_restituer > 1 ? 'x' : ''} à restituer</p><div class="vague" aria-hidden="true"></div></section>
-      <section class="carte c-villes"><header><h3>${ico('building')}Villes de l'intérieur</h3><button class="rond" data-go="villes" aria-label="Ouvrir Villes de l'intérieur">${ico('arrow-up-right')}</button></header>
-        <p class="chiffre">${d.villes.total}</p><p class="pied">${d.villes.stocks.length} ville${d.villes.stocks.length > 1 ? 's' : ''} suivie${d.villes.stocks.length > 1 ? 's' : ''}${d.villes.critiques ? ` · ${d.villes.critiques} critique${d.villes.critiques > 1 ? 's' : ''}` : ''}</p></section>
+      <section class="carte c-villes"><header><h3>${ico('building')}Stock par ville de l'intérieur</h3><button class="rond" data-go="villes" aria-label="Ouvrir Villes de l'intérieur">${ico('arrow-up-right')}</button></header>
+        <div class="kpis kpis-villes">
+          <p class="chiffre">${d.villes.total}<small>poteaux, ${d.villes.stocks.length} ville${d.villes.stocks.length > 1 ? 's' : ''} suivie${d.villes.stocks.length > 1 ? 's' : ''}${d.villes.critiques ? ` · ${d.villes.critiques} critique${d.villes.critiques > 1 ? 's' : ''}` : ''}</small></p>
+        </div>
+        ${d.villes.stocks.length ? barresVilles(d.villes.stocks, d.seuils) : '<p class="live">Aucune ville enregistrée pour l\'instant.</p>'}</section>
       <section class="carte c-activite"><header><h3>${ico('calendar')}Activité</h3></header><div class="minis">${activite}</div></section>
     </div>`;
 };
