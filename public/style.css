@@ -321,6 +321,8 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 .minis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .minis .mini{display:flex;flex-direction:column;gap:2px;padding:14px;border:1px solid var(--bord);border-radius:16px;background:var(--card);box-shadow:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
 .minis .mini:hover{border-color:var(--pri)}
+.minis div.mini{cursor:default}
+.minis div.mini:hover{border-color:var(--bord)}
 .mini .tuile{margin-bottom:8px;width:34px;height:34px;border-radius:10px}
 .mini b{font:700 30px/1 var(--titre);font-variant-numeric:tabular-nums}
 .mini small{color:var(--mut);font-size:13px}

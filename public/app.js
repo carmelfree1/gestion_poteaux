@@ -340,7 +340,8 @@ const PAGES_DASHBOARD = async () => {
     ['check', 'posés au total', d.terrain.implantations, { type: 'IMPLANTATION' }], ['truck', 'ravitaillés au total', d.terrain.ravitaillements, { type: 'RAVITAILLEMENT' }],
     ['swap', 'transferts', d.terrain.transferts, { type: 'TRANSFERT' }], ['send', 'poteaux attribués', ind.attribue_total, { type: 'ATTRIBUTION' }],
   ].map(([i, l, v, filtre]) => `<button type="button" class="mini" data-hist='${JSON.stringify(filtre)}' title="Voir le détail"><span class="tuile">${ico(i)}</span><b>${v}</b><small>${l}</small></button>`).join('')
-    + `<button type="button" class="mini" data-go="demandes"><span class="tuile">${ico('send')}</span><b>${ind.demandes_en_cours}</b><small>demandes en cours</small></button>`;
+    + `<button type="button" class="mini" data-go="demandes"><span class="tuile">${ico('send')}</span><b>${ind.demandes_en_cours}</b><small>demandes en cours</small></button>`
+    + `<div class="mini" title="Cumul des implantations prestataires et villes de l'intérieur"><span class="tuile">${ico('file')}</span><b>${ind.dossiers_traites_total}</b><small>dossiers traités</small></div>`;
   return `<div class="kpis">
       ${kpi('kpi-pri', 'Stock total', d.total.valeur ?? '—', d.total.valeur == null ? 'À additionner : voir Paramètres' : `${ico('trending-up')}Odoo + prestataires + villes`, 'stocks')}
       ${kpi('', 'Stock Odoo', o ? o.disponible : '—', o ? `Référence ${o.reference} au ${esc(o.date_releve)}` : 'Aucune référence saisie', 'odoo')}

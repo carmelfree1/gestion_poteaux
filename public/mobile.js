@@ -251,7 +251,8 @@ const VUES = {
     const d = await C.api('/dashboard'), o = d.odoo, max = echelleMax(d.stocks, d.seuils), ind = d.indicateurs;
     const critiques = d.stocks.filter((s) => s.etat === 'CRITIQUE' || s.etat === 'ANOMALIE');
     const faits = [['Aujourd\'hui', ind.aujourdhui, { date: C.today(), type: 'IMPLANTATION' }], ['Semaine', ind.semaine, null], ['Mois', ind.mois, null],
-      ['Attribués', ind.attribue_total, { type: 'ATTRIBUTION' }], ['Prêts en cours', ind.prets_en_cours, null], ['À restituer', ind.reste_a_restituer, null]];
+      ['Attribués', ind.attribue_total, { type: 'ATTRIBUTION' }], ['Prêts en cours', ind.prets_en_cours, null], ['À restituer', ind.reste_a_restituer, null],
+      ['Dossiers traités', ind.dossiers_traites_total, null]];
     const kpi = (cls, icone, titre, valeur, pied) => `<div class="m-kpi ${cls}"><span class="m-kpi-i">${ico(icone)}</span><b>${valeur}</b><span>${titre}</span>${pied ? `<small>${pied}</small>` : ''}</div>`;
     return {
       titre: 'Accueil',
