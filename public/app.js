@@ -329,7 +329,7 @@ const PAGES_DASHBOARD = async () => {
   ].map(([i, l, v, filtre]) => `<button type="button" class="mini" data-hist='${JSON.stringify(filtre)}' title="Voir le détail"><span class="tuile">${ico(i)}</span><b>${v}</b><small>${l}</small></button>`).join('')
     + `<button type="button" class="mini" data-go="demandes"><span class="tuile">${ico('send')}</span><b>${ind.demandes_en_cours}</b><small>demandes en cours</small></button>`;
   return `<div class="kpis">
-      ${kpi('kpi-pri', 'Stock total', d.total.valeur ?? '—', d.total.valeur == null ? 'À additionner : voir Paramètres' : `${ico('trending-up')}Odoo + prestataires`, 'stocks')}
+      ${kpi('kpi-pri', 'Stock total', d.total.valeur ?? '—', d.total.valeur == null ? 'À additionner : voir Paramètres' : `${ico('trending-up')}Odoo + prestataires + villes`, 'stocks')}
       ${kpi('', 'Stock Odoo', o ? o.disponible : '—', o ? `Référence ${o.reference} au ${esc(o.date_releve)}` : 'Aucune référence saisie', 'odoo')}
       ${kpi('', 'Chez les prestataires', d.terrain.total, `${d.stocks.length} prestataire${d.stocks.length > 1 ? 's' : ''} suivis`, 'stocks')}
       ${kpi(critiques.length ? 'kpi-alerte' : '', 'Stocks critiques', d.terrain.critiques, critiques.length ? 'À ravitailler en priorité' : 'Tout est conforme', 'alertes')}
@@ -377,15 +377,15 @@ const PAGES = {
       <label>Action</label><select name="action" id="act">${actions.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
       <div class="row"><div><label>Date</label><input name="date" type="date" value="${today()}" required></div><div><label>Quantité</label><input name="quantite" type="number" min="1" required></div></div>
       <label>Ville</label><select name="ville_id" required><option value="">— choisir —</option>${vs.map((v) => `<option value="${v.id}">${esc(v.nom)} (${v.stock})</option>`).join('')}</select>
-      <div id="b-dossiers" hidden><label>Dossiers traités (facultatif)</label><input name="dossiers_traites" type="number" min="0" step="1"></div>
+      <div id="b-dossiers" hidden><label>Dossiers traités</label><input name="dossiers_traites" type="number" min="0" step="1"></div>
       <label>Commentaire</label><input name="commentaire">
       <p class="err" id="e"></p><button class="pri" id="fb">Enregistrer</button></form><br>` : '')
       + table(['Ville', 'Stock disponible', 'État'], page.map((v) => [`<b>${esc(v.nom)}</b>`, v.stock, tagEtat(v.etat)]), 'Aucune ville enregistrée. Un super administrateur peut en ajouter dans Super administration.') + nav;
     bindPager(el, () => PAGES.villes(el));
     const f = $('#f');
     if (!f) return;
-    const act = $('#act'), bd = $('#b-dossiers');
-    const bascule = () => { bd.hidden = act.value !== 'implantation'; };
+    const act = $('#act'), bd = $('#b-dossiers'), bdInput = bd.querySelector('input');
+    const bascule = () => { const impl = act.value === 'implantation'; bd.hidden = !impl; bdInput.required = impl; if (!impl) bdInput.value = ''; };
     act.onchange = bascule; bascule();
     let cle = uuid();
     f.onsubmit = async (e) => {
@@ -968,7 +968,7 @@ async function simpleForm(el, titre, endpoint, fields, droit, bouton) {
     if (t === 'prestataire') return `<label>${label || 'Prestataire'}</label><select name="${name}" required><option value="">— choisir —</option>${prestOptions(st)}</select>`;
     if (t === 'source') return `<label>Source du stock</label><select name="source"><option value="EXTERNE">Source externe (Odoo inchangé)</option><option value="ODOO">Stock Odoo (déduit d'Odoo)</option></select>`;
     if (t === 'quantite') return `<label>${name || lab.quantite}</label><input name="quantite" type="number" min="1" step="1" required>`;
-    if (t === 'dossiers') return `<label>Dossiers traités (facultatif)</label><input name="dossiers_traites" type="number" min="0" step="1">`;
+    if (t === 'dossiers') return `<label>Dossiers traités</label><input name="dossiers_traites" type="number" min="0" step="1" required>`;
     return `<label>${name || lab[t]}</label><input name="${t}">`;
   }).join('');
   el.innerHTML = `<form class="form" id="f"><h3>${titre}</h3>${html}<p class="err" id="e"></p><button class="pri">${bouton}</button></form>`;

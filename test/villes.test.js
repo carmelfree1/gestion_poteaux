@@ -105,7 +105,7 @@ test('API : routes villes (liste, stocks, écriture, droits)', async () => {
   } finally { server.close(); }
 });
 
-test('dossiers traités : facultatif, distinct du nombre de poteaux, sur une implantation chez un prestataire ou une ville', async () => {
+test('dossiers traités : obligatoire dans les formulaires de saisie (required, ordinateur et mobile) ; conservé tel quel côté service, distinct du nombre de poteaux', async () => {
   const { db, svc, sup, admin, P } = await setup();
   const { id: ville } = await svc.ajouterVille(sup, 'Daloa');
   await svc.stockInitial(admin, P, 50);
@@ -117,14 +117,28 @@ test('dossiers traités : facultatif, distinct du nombre de poteaux, sur une imp
   const impV = await svc.implantationVille(admin, { ville_id: ville, quantite: 9, dossiers_traites: 5, cle: 'd-imp-v1' });
   assert.equal((await db.get('SELECT dossiers_traites FROM ops WHERE id=?', impV.op_id)).dossiers_traites, 5);
 
-  // Facultatif : absent -> NULL, jamais inventé à zéro.
+  // Non fourni (import de rattrapage, anciens appels) : accepté quand même, NULL, jamais inventé à zéro.
+  // Le formulaire de saisie, lui, rend le champ obligatoire côté client (voir public/app.js et mobile.js).
   const impSans = await svc.implantation(admin, { prestataire_id: P, quantite: 1, cle: 'd-imp-p2' });
   assert.equal((await db.get('SELECT dossiers_traites FROM ops WHERE id=?', impSans.op_id)).dossiers_traites, null);
 
-  // Zéro est une valeur valide, distincte de « non renseigné » (même quantité que la ligne précédente : doublon confirmé pour ce test).
+  // Zéro est une valeur valide, distincte de « non renseigné ».
   const impZero = await svc.implantation(admin, { prestataire_id: P, quantite: 1, dossiers_traites: 0, cle: 'd-imp-p3', doublon_confirme: true });
   assert.equal((await db.get('SELECT dossiers_traites FROM ops WHERE id=?', impZero.op_id)).dossiers_traites, 0);
 
   await rejette(svc.implantation(admin, { prestataire_id: P, quantite: 2, dossiers_traites: -1, cle: 'd-imp-p4' }), 'DOSSIERS');
   await rejette(svc.implantation(admin, { prestataire_id: P, quantite: 2, dossiers_traites: 1.5, cle: 'd-imp-p5' }), 'DOSSIERS');
+});
+
+test('tableau de bord : le stock total additionne Odoo, prestataires ET villes de l\'intérieur', async () => {
+  const { db, svc, sup, admin, P } = await setup();
+  const { id: ville } = await svc.ajouterVille(sup, 'Bouaké');
+  await svc.stockInitial(admin, P, 60);
+  await svc.ravitaillementVille(admin, { ville_id: ville, quantite: 147, cle: 'tb-rav-1' });
+  await svc.majOdoo(admin, { valeur: 120, date_releve: '2026-01-01', cle: 'tb-odoo-1' });
+  await svc.majParams(admin, { odoo_terrain_distincts: 'oui' });
+  const d = await svc.dashboard();
+  assert.equal(d.terrain.total, 60);
+  assert.equal(d.villes.total, 147);
+  assert.equal(d.total.valeur, 120 + 60 + 147);
 });

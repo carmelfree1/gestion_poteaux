@@ -256,7 +256,7 @@ const VUES = {
     return {
       titre: 'Accueil',
       html: `<div class="m-kpis">
-          ${kpi('pri', 'layers', 'Stock total', d.total.valeur ?? '—', d.total.valeur == null ? 'À additionner' : 'Odoo + prestataires')}
+          ${kpi('pri', 'layers', 'Stock total', d.total.valeur ?? '—', d.total.valeur == null ? 'À additionner' : 'Odoo + prestataires + villes')}
           ${kpi('', 'database', 'Stock Odoo', o ? o.disponible : '—', o ? `Au ${esc(o.date_releve)}` : 'Non renseigné')}
           ${kpi('', 'building', 'Prestataires', d.terrain.total, `${d.stocks.length} suivis`)}
           ${kpi(critiques.length ? 'alerte' : '', 'alert', 'Critiques', d.terrain.critiques, critiques.length ? 'À ravitailler' : 'Tout conforme')}
@@ -362,10 +362,10 @@ const VUES = {
     const posQ = (v) => (n(v) > 0 ? '' : 'Saisissez une quantité supérieure à 0.');
     const defs = {
       implantation: () => ({ titre: 'Implantation', endpoint: () => '/implantations', succes: 'Implantation enregistrée.',
-        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'prestataire_id', type: 'select', label: 'Prestataire', options: opts, valeur: presta }, { nom: 'quantite', type: 'quantite', label: 'Poteaux implantés' }, { nom: 'dossiers_traites', type: 'nombre', label: 'Dossiers traités (facultatif)' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
-        valider: (v) => (!v.prestataire_id ? 'Choisissez un prestataire.' : posQ(v) || (n(v) > stockDe(v.prestataire_id) ? `Stock insuffisant : ${stockDe(v.prestataire_id)} disponible(s).` : '')),
+        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'prestataire_id', type: 'select', label: 'Prestataire', options: opts, valeur: presta }, { nom: 'quantite', type: 'quantite', label: 'Poteaux implantés' }, { nom: 'dossiers_traites', type: 'nombre', label: 'Dossiers traités', requis: true }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
+        valider: (v) => (!v.prestataire_id ? 'Choisissez un prestataire.' : v.dossiers_traites === '' || v.dossiers_traites == null ? 'Indiquez le nombre de dossiers traités.' : posQ(v) || (n(v) > stockDe(v.prestataire_id) ? `Stock insuffisant : ${stockDe(v.prestataire_id)} disponible(s).` : '')),
         apercu: (v) => { if (!v.prestataire_id || !n(v)) return null; const r = stockDe(v.prestataire_id) - n(v); return { alerte: r < 0, html: `${esc(nomDe(v.prestataire_id))} : ${stockDe(v.prestataire_id)} → <b>${r}</b>` }; },
-        corps: (v) => ({ date: v.date, prestataire_id: Number(v.prestataire_id), quantite: n(v), dossiers_traites: v.dossiers_traites ? Number(v.dossiers_traites) : undefined, commentaire: v.commentaire }),
+        corps: (v) => ({ date: v.date, prestataire_id: Number(v.prestataire_id), quantite: n(v), dossiers_traites: Number(v.dossiers_traites), commentaire: v.commentaire }),
         resume: (v) => [`<b>${n(v)}</b> poteaux implantés`, `Prestataire : ${esc(nomDe(v.prestataire_id))}`, `Stock après : ${stockDe(v.prestataire_id) - n(v)}`] }),
       ravitaillement: () => ({ titre: 'Ravitaillement', endpoint: () => '/ravitaillements', succes: 'Ravitaillement enregistré.',
         champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'source', type: 'segment', label: 'Source du stock', options: [{ v: 'EXTERNE', l: 'Externe' }, { v: 'ODOO', l: 'Stock Odoo' }] }, { nom: 'prestataire_id', type: 'select', label: 'Prestataire', options: opts, valeur: presta }, { nom: 'quantite', type: 'quantite', label: 'Quantité livrée' }, { nom: 'reference', type: 'texte', label: 'Référence du bon (facultatif)' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
@@ -417,10 +417,10 @@ const VUES = {
         corps: (v) => ({ date: v.date, ville_id: Number(v.ville_id), quantite: n(v), commentaire: v.commentaire }),
         resume: (v) => [`<b>${n(v)}</b> poteaux livrés`, `Ville : ${esc(villeDe(v.ville_id)?.nom)}`] });
       else defs.implantation_ville = () => ({ titre: 'Implantation (ville)', endpoint: () => '/villes/implantations', succes: 'Implantation enregistrée.',
-        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'ville_id', type: 'select', label: 'Ville', options: villeOpts }, { nom: 'quantite', type: 'quantite', label: 'Poteaux implantés' }, { nom: 'dossiers_traites', type: 'nombre', label: 'Dossiers traités (facultatif)' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
-        valider: (v) => { const vi = villeDe(v.ville_id); return !v.ville_id ? 'Choisissez une ville.' : posQ(v) || (vi && n(v) > vi.stock ? `Stock insuffisant : ${vi.stock} disponible(s).` : ''); },
+        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'ville_id', type: 'select', label: 'Ville', options: villeOpts }, { nom: 'quantite', type: 'quantite', label: 'Poteaux implantés' }, { nom: 'dossiers_traites', type: 'nombre', label: 'Dossiers traités', requis: true }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
+        valider: (v) => { const vi = villeDe(v.ville_id); return !v.ville_id ? 'Choisissez une ville.' : v.dossiers_traites === '' || v.dossiers_traites == null ? 'Indiquez le nombre de dossiers traités.' : posQ(v) || (vi && n(v) > vi.stock ? `Stock insuffisant : ${vi.stock} disponible(s).` : ''); },
         apercu: (v) => { const vi = villeDe(v.ville_id); if (!vi || !n(v)) return null; const r = vi.stock - n(v); return { alerte: r < 0, html: `${esc(vi.nom)} : ${vi.stock} → <b>${r}</b>` }; },
-        corps: (v) => ({ date: v.date, ville_id: Number(v.ville_id), quantite: n(v), dossiers_traites: v.dossiers_traites ? Number(v.dossiers_traites) : undefined, commentaire: v.commentaire }),
+        corps: (v) => ({ date: v.date, ville_id: Number(v.ville_id), quantite: n(v), dossiers_traites: Number(v.dossiers_traites), commentaire: v.commentaire }),
         resume: (v) => [`<b>${n(v)}</b> poteaux implantés`, `Ville : ${esc(villeDe(v.ville_id)?.nom)}`] });
     }
     return formulaire(defs[type]());

@@ -58,6 +58,8 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     return n;
   };
   // Dossiers traités : facultatif, distinct du nombre de poteaux (ex. plusieurs poteaux pour un même dossier, ou l'inverse).
+  // Obligatoire dans les formulaires de saisie (ordinateur et mobile, voir required côté client) ; reste accepté sans valeur ici
+  // pour ne pas casser l'import de rattrapage (fichier Excel sans cette colonne) ni les anciens appels programmatiques.
   const dossiersOk = (v) => {
     if (v === undefined || v === null || v === '') return null;
     const n = Number(v);
@@ -507,8 +509,10 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
         total: terrain, critiques: st.filter((s) => s.etat === 'CRITIQUE' || s.etat === 'ANOMALIE').length,
         implantations: implTot, ravitaillements: ravTot, transferts: nbTransferts.n,
       },
+      // Stock total = Odoo + prestataires (une fois le rapprochement confirmé) + villes de l'intérieur (toujours additionnées : stock physique réel,
+      // séparé des prestataires mais pas du total général des poteaux disponibles).
       total: !o ? { valeur: null, avertissement: 'Stock Odoo non renseigné.' }
-        : { valeur: distincts ? o.disponible + terrain : null,
+        : { valeur: distincts ? o.disponible + terrain + stv.reduce((a, s) => a + s.stock, 0) : null,
             avertissement: distincts ? null : 'Rapprochement nécessaire : confirmez que le stock Odoo et le stock terrain sont distincts (Paramètres) avant d\'additionner.' },
       indicateurs: { aujourdhui: implAuj, semaine: implSem, mois: implMois, prets_en_cours: prets.n, reste_a_restituer: prets.reste, attribue_total: attribueTot, demandes_en_cours: demandesEnCours.n },
       stocks: st, evolution: evol, dernieres, synchro: now(),
