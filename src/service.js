@@ -57,6 +57,14 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     if (n > 1_000_000) throw new AppError('QUANTITE', `${nom} est trop grande (1 000 000 maximum).`);
     return n;
   };
+  // Dossiers traités : facultatif, distinct du nombre de poteaux (ex. plusieurs poteaux pour un même dossier, ou l'inverse).
+  const dossiersOk = (v) => {
+    if (v === undefined || v === null || v === '') return null;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0) throw new AppError('DOSSIERS', 'Le nombre de dossiers traités doit être un entier positif ou nul.');
+    if (n > 1_000_000) throw new AppError('DOSSIERS', 'Le nombre de dossiers traités est trop grand (1 000 000 maximum).');
+    return n;
+  };
   const txt = (v, max, nom) => {
     if (v == null || v === '') return null;
     const t = String(v);
@@ -125,15 +133,15 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
     if (similaires.length) refuserDoublon(similaires.map((p) => ({ id: p.id, ref: p.ref, ts: p.ts, user_nom: p.user_nom })));
   }
 
-  async function applyOp({ type, cle, date, commentaire, doc, user, lignes, allowNegative = false, dateAware = false, pret_id = null, op_origine = null, controle = null, demande_id = null }, pending) {
+  async function applyOp({ type, cle, date, commentaire, doc, user, lignes, allowNegative = false, dateAware = false, pret_id = null, op_origine = null, controle = null, demande_id = null, dossiers_traites = null }, pending) {
     if (cle) {
       const dup = await db.get('SELECT id FROM ops WHERE cle=?', cle);
       if (dup) return { op_id: dup.id, doublon: true };
     }
     if (controle) await controleDoublon(controle, type, date, lignes);
     const ref = await currentRef();
-    const opId = await db.insert(`INSERT INTO ops(cle,type,ts,date_op,user_id,commentaire,reference_doc,pret_id,op_origine,ref_odoo_id,demande_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`, cle ?? null, type, now(), date, user?.id ?? null, commentaire ?? null, doc ?? null, pret_id, op_origine, ref?.id ?? null, demande_id);
+    const opId = await db.insert(`INSERT INTO ops(cle,type,ts,date_op,user_id,commentaire,reference_doc,pret_id,op_origine,ref_odoo_id,demande_id,dossiers_traites)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, cle ?? null, type, now(), date, user?.id ?? null, commentaire ?? null, doc ?? null, pret_id, op_origine, ref?.id ?? null, demande_id, dossiers_traites);
     const crit = (await seuils()).critique;
     for (const l of lignes) {
       let avant, nom, refId = null;
@@ -197,13 +205,13 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
   }
   async function implantation(user, b) {
     need(user, 'implantation');
-    const q = qty(b.quantite, 'Le nombre de poteaux implantés'), p = await prest(b.prestataire_id), date = dateOk(b.date);
+    const q = qty(b.quantite, 'Le nombre de poteaux implantés'), p = await prest(b.prestataire_id), date = dateOk(b.date), dossiers = dossiersOk(b.dossiers_traites);
     // Import de rattrapage (implantations anciennes) : le stock théorique peut être insuffisant si des ravitaillements réels n'ont jamais été saisis.
     // Réservé au compte administrateur désigné, qui force alors une anomalie connue et traçable (même principe que l'ajustement +/- de stock).
     const forcer = b.forcer_anomalie === true && peutModifier(user);
     const commentaire = [txt(b.commentaire, 500, 'Le commentaire'), forcer ? 'Import de rattrapage : stock théorique négatif au moment de l\'import (anomalie connue, à rapprocher).' : null].filter(Boolean).join(' – ') || null;
     return run((pend) => applyOp({
-      type: 'IMPLANTATION', controle: b, cle: b.cle, date, user, commentaire, allowNegative: forcer, dateAware: true,
+      type: 'IMPLANTATION', controle: b, cle: b.cle, date, user, commentaire, allowNegative: forcer, dateAware: true, dossiers_traites: dossiers,
       lignes: [{ scope: 'TERRAIN', prestataire_id: p.id, delta: -q }],
     }, pend));
   }
@@ -699,9 +707,9 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
   }
   async function implantationVille(user, b) {
     need(user, 'implantation');
-    const q = qty(b.quantite, 'Le nombre de poteaux implantés'), v = await ville(b.ville_id), date = dateOk(b.date);
+    const q = qty(b.quantite, 'Le nombre de poteaux implantés'), v = await ville(b.ville_id), date = dateOk(b.date), dossiers = dossiersOk(b.dossiers_traites);
     return run((pend) => applyOp({
-      type: 'IMPLANTATION_VILLE', controle: b, cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), dateAware: true,
+      type: 'IMPLANTATION_VILLE', controle: b, cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), dateAware: true, dossiers_traites: dossiers,
       lignes: [{ scope: 'VILLE', ville_id: v.id, delta: -q }],
     }, pend));
   }

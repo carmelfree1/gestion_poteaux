@@ -176,6 +176,7 @@ function detailOperationMobile(o) {
   const poteaux = o.lignes.filter((l) => l.scope === 'TERRAIN' || l.scope === 'VILLE').reduce((a, l) => a + Math.abs(l.delta), 0);
   feuille(`<h2>Opération n°${o.id}</h2><p class="m-note">${esc(C.TYPES[o.type] || o.type)} · ${esc(o.statut)}</p>
     <ul class="m-resume"><li>Date réelle : <b>${esc(o.date_op)}</b></li><li>Enregistrée le : ${esc(C.fmtTs(o.ts))}</li><li>Total poteaux : <b>${poteaux}</b></li>
+      ${o.dossiers_traites != null ? `<li>Dossiers traités : <b>${o.dossiers_traites}</b></li>` : ''}
       ${o.reference_doc ? `<li>Référence : ${esc(o.reference_doc)}</li>` : ''}<li>Enregistrée par : ${esc(o.user_nom || '—')}</li>
       ${o.commentaire ? `<li>Commentaire : ${esc(o.commentaire)}</li>` : ''}</ul>
     <h2 class="m-h">${ico('building')}Détail par prestataire</h2>
@@ -361,10 +362,10 @@ const VUES = {
     const posQ = (v) => (n(v) > 0 ? '' : 'Saisissez une quantité supérieure à 0.');
     const defs = {
       implantation: () => ({ titre: 'Implantation', endpoint: () => '/implantations', succes: 'Implantation enregistrée.',
-        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'prestataire_id', type: 'select', label: 'Prestataire', options: opts, valeur: presta }, { nom: 'quantite', type: 'quantite', label: 'Poteaux implantés' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
+        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'prestataire_id', type: 'select', label: 'Prestataire', options: opts, valeur: presta }, { nom: 'quantite', type: 'quantite', label: 'Poteaux implantés' }, { nom: 'dossiers_traites', type: 'nombre', label: 'Dossiers traités (facultatif)' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
         valider: (v) => (!v.prestataire_id ? 'Choisissez un prestataire.' : posQ(v) || (n(v) > stockDe(v.prestataire_id) ? `Stock insuffisant : ${stockDe(v.prestataire_id)} disponible(s).` : '')),
         apercu: (v) => { if (!v.prestataire_id || !n(v)) return null; const r = stockDe(v.prestataire_id) - n(v); return { alerte: r < 0, html: `${esc(nomDe(v.prestataire_id))} : ${stockDe(v.prestataire_id)} → <b>${r}</b>` }; },
-        corps: (v) => ({ date: v.date, prestataire_id: Number(v.prestataire_id), quantite: n(v), commentaire: v.commentaire }),
+        corps: (v) => ({ date: v.date, prestataire_id: Number(v.prestataire_id), quantite: n(v), dossiers_traites: v.dossiers_traites ? Number(v.dossiers_traites) : undefined, commentaire: v.commentaire }),
         resume: (v) => [`<b>${n(v)}</b> poteaux implantés`, `Prestataire : ${esc(nomDe(v.prestataire_id))}`, `Stock après : ${stockDe(v.prestataire_id) - n(v)}`] }),
       ravitaillement: () => ({ titre: 'Ravitaillement', endpoint: () => '/ravitaillements', succes: 'Ravitaillement enregistré.',
         champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'source', type: 'segment', label: 'Source du stock', options: [{ v: 'EXTERNE', l: 'Externe' }, { v: 'ODOO', l: 'Stock Odoo' }] }, { nom: 'prestataire_id', type: 'select', label: 'Prestataire', options: opts, valeur: presta }, { nom: 'quantite', type: 'quantite', label: 'Quantité livrée' }, { nom: 'reference', type: 'texte', label: 'Référence du bon (facultatif)' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
@@ -416,10 +417,10 @@ const VUES = {
         corps: (v) => ({ date: v.date, ville_id: Number(v.ville_id), quantite: n(v), commentaire: v.commentaire }),
         resume: (v) => [`<b>${n(v)}</b> poteaux livrés`, `Ville : ${esc(villeDe(v.ville_id)?.nom)}`] });
       else defs.implantation_ville = () => ({ titre: 'Implantation (ville)', endpoint: () => '/villes/implantations', succes: 'Implantation enregistrée.',
-        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'ville_id', type: 'select', label: 'Ville', options: villeOpts }, { nom: 'quantite', type: 'quantite', label: 'Poteaux implantés' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
+        champs: [{ nom: 'date', type: 'date', label: 'Date', valeur: C.today() }, { nom: 'ville_id', type: 'select', label: 'Ville', options: villeOpts }, { nom: 'quantite', type: 'quantite', label: 'Poteaux implantés' }, { nom: 'dossiers_traites', type: 'nombre', label: 'Dossiers traités (facultatif)' }, { nom: 'commentaire', type: 'texte', label: 'Commentaire (facultatif)' }],
         valider: (v) => { const vi = villeDe(v.ville_id); return !v.ville_id ? 'Choisissez une ville.' : posQ(v) || (vi && n(v) > vi.stock ? `Stock insuffisant : ${vi.stock} disponible(s).` : ''); },
         apercu: (v) => { const vi = villeDe(v.ville_id); if (!vi || !n(v)) return null; const r = vi.stock - n(v); return { alerte: r < 0, html: `${esc(vi.nom)} : ${vi.stock} → <b>${r}</b>` }; },
-        corps: (v) => ({ date: v.date, ville_id: Number(v.ville_id), quantite: n(v), commentaire: v.commentaire }),
+        corps: (v) => ({ date: v.date, ville_id: Number(v.ville_id), quantite: n(v), dossiers_traites: v.dossiers_traites ? Number(v.dossiers_traites) : undefined, commentaire: v.commentaire }),
         resume: (v) => [`<b>${n(v)}</b> poteaux implantés`, `Ville : ${esc(villeDe(v.ville_id)?.nom)}`] });
     }
     return formulaire(defs[type]());

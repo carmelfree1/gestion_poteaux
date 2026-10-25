@@ -377,16 +377,21 @@ const PAGES = {
       <label>Action</label><select name="action" id="act">${actions.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
       <div class="row"><div><label>Date</label><input name="date" type="date" value="${today()}" required></div><div><label>Quantité</label><input name="quantite" type="number" min="1" required></div></div>
       <label>Ville</label><select name="ville_id" required><option value="">— choisir —</option>${vs.map((v) => `<option value="${v.id}">${esc(v.nom)} (${v.stock})</option>`).join('')}</select>
+      <div id="b-dossiers" hidden><label>Dossiers traités (facultatif)</label><input name="dossiers_traites" type="number" min="0" step="1"></div>
       <label>Commentaire</label><input name="commentaire">
       <p class="err" id="e"></p><button class="pri" id="fb">Enregistrer</button></form><br>` : '')
       + table(['Ville', 'Stock disponible', 'État'], page.map((v) => [`<b>${esc(v.nom)}</b>`, v.stock, tagEtat(v.etat)]), 'Aucune ville enregistrée. Un super administrateur peut en ajouter dans Super administration.') + nav;
     bindPager(el, () => PAGES.villes(el));
     const f = $('#f');
     if (!f) return;
+    const act = $('#act'), bd = $('#b-dossiers');
+    const bascule = () => { bd.hidden = act.value !== 'implantation'; };
+    act.onchange = bascule; bascule();
     let cle = uuid();
     f.onsubmit = async (e) => {
       e.preventDefault(); $('#e').textContent = '';
       const b = Object.fromEntries(new FormData(f)); b.quantite = Number(b.quantite); b.cle = cle;
+      if (b.dossiers_traites === '') delete b.dossiers_traites; else if (b.dossiers_traites !== undefined) b.dossiers_traites = Number(b.dossiers_traites);
       const action = $('#act').value, villeNom = vs.find((v) => String(v.id) === b.ville_id)?.nom;
       if (!confirm(`${action === 'ravitaillement' ? 'Ravitailler' : 'Implanter'} ${b.quantite} poteau(x) ${action === 'ravitaillement' ? 'à' : 'pour'} ${villeNom} ?`)) return;
       const btn = $('#fb'); btn.disabled = true;
@@ -434,7 +439,7 @@ const PAGES = {
   },
 
   async implantations(el) {
-    await simpleForm(el, 'Implantation journalière', '/implantations', [['date'], ['prestataire', 'prestataire_id', true], ['quantite', 'Nombre de poteaux implantés'], ['commentaire']], 'implantation', 'Enregistrer l\'implantation');
+    await simpleForm(el, 'Implantation journalière', '/implantations', [['date'], ['prestataire', 'prestataire_id', true], ['quantite', 'Nombre de poteaux implantés'], ['dossiers'], ['commentaire']], 'implantation', 'Enregistrer l\'implantation');
     if (!me.droits.includes('implantation')) return;
     const z = document.createElement('section'); z.className = 'form'; z.style.marginTop = '18px'; el.append(z);
     pageImportExcel(z, { type: 'implantations' });
@@ -841,6 +846,7 @@ function detailOperation(o) {
     <dl class="fiche"><dt>Date réelle</dt><dd>${esc(o.date_op)}</dd><dt>Enregistrée le</dt><dd>${esc(fmtTs(o.ts))}</dd>
       <dt>Statut</dt><dd><span class="tag ${o.statut}">${o.statut}</span></dd>
       <dt>Total poteaux</dt><dd><b>${poteaux}</b></dd>
+      ${o.dossiers_traites != null ? `<dt>Dossiers traités</dt><dd><b>${o.dossiers_traites}</b></dd>` : ''}
       ${o.reference_doc ? `<dt>Référence</dt><dd>${esc(o.reference_doc)}</dd>` : ''}
       <dt>Enregistrée par</dt><dd>${esc(o.user_nom || '—')}</dd>
       ${o.commentaire ? `<dt>Commentaire</dt><dd>${esc(o.commentaire)}</dd>` : ''}</dl>
@@ -962,6 +968,7 @@ async function simpleForm(el, titre, endpoint, fields, droit, bouton) {
     if (t === 'prestataire') return `<label>${label || 'Prestataire'}</label><select name="${name}" required><option value="">— choisir —</option>${prestOptions(st)}</select>`;
     if (t === 'source') return `<label>Source du stock</label><select name="source"><option value="EXTERNE">Source externe (Odoo inchangé)</option><option value="ODOO">Stock Odoo (déduit d'Odoo)</option></select>`;
     if (t === 'quantite') return `<label>${name || lab.quantite}</label><input name="quantite" type="number" min="1" step="1" required>`;
+    if (t === 'dossiers') return `<label>Dossiers traités (facultatif)</label><input name="dossiers_traites" type="number" min="0" step="1">`;
     return `<label>${name || lab[t]}</label><input name="${t}">`;
   }).join('');
   el.innerHTML = `<form class="form" id="f"><h3>${titre}</h3>${html}<p class="err" id="e"></p><button class="pri">${bouton}</button></form>`;
@@ -969,6 +976,7 @@ async function simpleForm(el, titre, endpoint, fields, droit, bouton) {
   $('#f').onsubmit = async (e) => {
     e.preventDefault(); $('#e').textContent = '';
     const b = Object.fromEntries(new FormData(e.target)); b.quantite = Number(b.quantite); b.cle = cle;
+    if (b.dossiers_traites === '') delete b.dossiers_traites; else if (b.dossiers_traites !== undefined) b.dossiers_traites = Number(b.dossiers_traites);
     if (!confirm(`${titre} : ${b.quantite} poteau(x). Confirmer ?`)) return;
     const btn = e.target.querySelector('button'); btn.disabled = true;
     try { const r = await enregistrerControlantDoublon(endpoint, b); if (!r) { btn.disabled = false; return; } toast(r.doublon ? 'Déjà enregistré (doublon ignoré).' : 'Opération enregistrée.'); cle = uuid(); e.target.reset(); e.target.date.value = today(); }

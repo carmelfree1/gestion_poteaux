@@ -104,3 +104,27 @@ test('API : routes villes (liste, stocks, écriture, droits)', async () => {
     assert.equal((await admin('/dashboard')).data.villes.total, 174);
   } finally { server.close(); }
 });
+
+test('dossiers traités : facultatif, distinct du nombre de poteaux, sur une implantation chez un prestataire ou une ville', async () => {
+  const { db, svc, sup, admin, P } = await setup();
+  const { id: ville } = await svc.ajouterVille(sup, 'Daloa');
+  await svc.stockInitial(admin, P, 50);
+  await svc.ravitaillementVille(admin, { ville_id: ville, quantite: 50, cle: 'd-rav-1' });
+
+  // Chiffre fourni : conservé tel quel, sans aucun rapport avec la quantité de poteaux.
+  const impP = await svc.implantation(admin, { prestataire_id: P, quantite: 10, dossiers_traites: 4, cle: 'd-imp-p1' });
+  assert.equal((await db.get('SELECT dossiers_traites FROM ops WHERE id=?', impP.op_id)).dossiers_traites, 4);
+  const impV = await svc.implantationVille(admin, { ville_id: ville, quantite: 9, dossiers_traites: 5, cle: 'd-imp-v1' });
+  assert.equal((await db.get('SELECT dossiers_traites FROM ops WHERE id=?', impV.op_id)).dossiers_traites, 5);
+
+  // Facultatif : absent -> NULL, jamais inventé à zéro.
+  const impSans = await svc.implantation(admin, { prestataire_id: P, quantite: 1, cle: 'd-imp-p2' });
+  assert.equal((await db.get('SELECT dossiers_traites FROM ops WHERE id=?', impSans.op_id)).dossiers_traites, null);
+
+  // Zéro est une valeur valide, distincte de « non renseigné » (même quantité que la ligne précédente : doublon confirmé pour ce test).
+  const impZero = await svc.implantation(admin, { prestataire_id: P, quantite: 1, dossiers_traites: 0, cle: 'd-imp-p3', doublon_confirme: true });
+  assert.equal((await db.get('SELECT dossiers_traites FROM ops WHERE id=?', impZero.op_id)).dossiers_traites, 0);
+
+  await rejette(svc.implantation(admin, { prestataire_id: P, quantite: 2, dossiers_traites: -1, cle: 'd-imp-p4' }), 'DOSSIERS');
+  await rejette(svc.implantation(admin, { prestataire_id: P, quantite: 2, dossiers_traites: 1.5, cle: 'd-imp-p5' }), 'DOSSIERS');
+});
