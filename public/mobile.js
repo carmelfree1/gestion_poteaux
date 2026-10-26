@@ -317,12 +317,13 @@ const VUES = {
     const max = echelleMax(vs, d.seuils), tri = [...vs].sort((a, b) => a.stock - b.stock);
     return {
       titre: 'Villes de l\'intérieur',
-      html: `<div class="m-actions">${droit('ravitaillement') ? `<button class="m-bouton pri" id="m-rv">${ico('truck')}Ravitailler</button>` : ''}${droit('implantation') ? `<button class="m-bouton" id="m-iv">${ico('pin')}Implanter</button>` : ''}</div>
+      html: `<div class="m-actions">${droit('ravitaillement') ? `<button class="m-bouton pri" id="m-rv">${ico('truck')}Ravitailler</button>` : ''}${droit('implantation') ? `<button class="m-bouton" id="m-iv">${ico('pin')}Implanter</button>` : ''}${droit('implantation') ? `<button class="m-bouton" id="m-ix">${ico('file')}Import Excel</button>` : ''}</div>
         <ul class="m-liste">${tri.map((v) => `<li><button class="m-ligne etat-${v.etat}"><span class="m-nom">${esc(v.nom)}</span><b class="m-val">${v.stock}</b>${jauge(v.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[v.etat]}</span></button><small class="m-sous">${v.implantes ?? 0} implanté${(v.implantes ?? 0) > 1 ? 's' : ''} · ${v.dossiers ?? 0} dossier${(v.dossiers ?? 0) > 1 ? 's' : ''} traité${(v.dossiers ?? 0) > 1 ? 's' : ''}</small></li>`).join('')}</ul>
         ${vs.length ? '' : vide('Aucune ville enregistrée.')}`,
       lier(z) {
         z.querySelector('#m-rv')?.addEventListener('click', () => ouvrir('form', { type: 'ravitaillement_ville' }));
         z.querySelector('#m-iv')?.addEventListener('click', () => ouvrir('form', { type: 'implantation_ville' }));
+        z.querySelector('#m-ix')?.addEventListener('click', () => ouvrir('import', { type: 'implantations', cible: 'villes' }));
       },
     };
   },
@@ -570,21 +571,22 @@ const VUES = {
   },
 
   // Import d'un classeur Excel (administrateurs) : analyse sans rien écrire, puis import après confirmation.
-  async import({ type } = {}) {
-    const impl = type === 'implantations';
+  async import({ type, cible } = {}) {
+    const impl = type === 'implantations', villes = impl && cible === 'villes';
+    const entiteLabel = villes ? 'Ville' : 'Prestataire', entiteCle = villes ? 'ville' : 'prestataire';
     const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    const STATUT = { ok: ['À importer', 'ok'], deja_importe: ['Déjà importé', 'vig'], doublon_fichier: ['Doublon dans le fichier', 'vig'], prestataire_inconnu: ['Prestataire inconnu', 'mal'], stock_insuffisant: ['Stock insuffisant', 'mal'], invalide: ['Valeur invalide', 'mal'], ignore_a_des_mouvements: ['Ignoré : a déjà des mouvements', 'vig'] };
+    const STATUT = { ok: ['À importer', 'ok'], deja_importe: ['Déjà importé', 'vig'], doublon_fichier: ['Doublon dans le fichier', 'vig'], prestataire_inconnu: [villes ? 'Ville inconnue' : 'Prestataire inconnu', 'mal'], stock_insuffisant: ['Stock insuffisant', 'mal'], invalide: ['Valeur invalide', 'mal'], ignore_a_des_mouvements: ['Ignoré : a déjà des mouvements', 'vig'] };
     const pastille = (st) => { const [t, c] = STATUT[st] || [st, 'vig']; return `<span class="m-pastille ${c}">${esc(t)}</span>`; };
     const envoyer = async (fichier, mode, date) => {
-      const q = new URLSearchParams({ mode }); if (impl) q.set('type', 'implantations'); if (date) q.set('date', date);
+      const q = new URLSearchParams({ mode }); if (impl) q.set('type', 'implantations'); if (villes) q.set('cible', 'villes'); if (date) q.set('date', date);
       const r = await fetch('/api/import/excel?' + q, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': XLSX_TYPE }, body: fichier });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.erreur || "Erreur pendant l'import");
       return data;
     };
     return {
-      titre: impl ? 'Import implantations' : 'Import Excel',
-      html: `<p class="m-aide carte">${ico('info')}<span>${impl ? 'Choisissez un classeur Excel avec les colonnes <b>Prestataire</b>, <b>Poteaux implantés</b> et <b>Dossiers traités</b> (obligatoire), facultatif : <b>Date</b>, <b>Commentaire</b>. Les poteaux implantés sont <b>déduits automatiquement du stock</b> de chaque prestataire. Analyse d\'abord sans rien écrire ; réimporter le même fichier ne déduit rien deux fois.' :'Choisissez un classeur Excel (.xlsx, 5 Mo maximum) avec la feuille <b>MOUVEMENTS</b> et/ou <b>STOCKS PRESTATAIRES</b>. Il est d\'abord <b>analysé sans rien écrire</b> ; vous confirmez ensuite. Réimporter le même fichier ne crée aucun doublon.'}</span></p>
+      titre: impl ? (villes ? 'Import implantations (villes)' : 'Import implantations') : 'Import Excel',
+      html: `<p class="m-aide carte">${ico('info')}<span>${impl ? `Choisissez un classeur Excel avec les colonnes <b>${entiteLabel}</b>, <b>Poteaux implantés</b> et <b>Dossiers traités</b> (obligatoire), facultatif : <b>Date</b>, <b>Commentaire</b>. Les poteaux implantés sont <b>déduits automatiquement du stock</b> de ${villes ? 'chaque ville' : 'chaque prestataire'}. Analyse d'abord sans rien écrire ; réimporter le même fichier ne déduit rien deux fois.` :'Choisissez un classeur Excel (.xlsx, 5 Mo maximum) avec la feuille <b>MOUVEMENTS</b> et/ou <b>STOCKS PRESTATAIRES</b>. Il est d\'abord <b>analysé sans rien écrire</b> ; vous confirmez ensuite. Réimporter le même fichier ne crée aucun doublon.'}</span></p>
         <label class="m-bouton grand" for="m-xfichier">${ico('file')}<span id="m-xnom">Choisir un fichier Excel</span></label>
         <input type="file" id="m-xfichier" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
         ${impl ? `<div class="m-champ"><label for="m-xdate">Date par défaut (lignes sans date)</label><input id="m-xdate" type="date" value="${C.today()}"></div>` : ''}
@@ -600,14 +602,14 @@ const VUES = {
             const date = z.querySelector('#m-xdate')?.value || undefined, a = await envoyer(f, 'apercu', date), r = a.resume;
             const aImporter = r.a_importer + a.prestataires.filter((p) => p.statut === 'ok').length + (a.odoo?.statut === 'ok' ? 1 : 0);
             res.innerHTML = `<h2 class="m-h">${ico('check')}Résultat de l'analyse</h2>
-              <div class="m-faits grille"><div><b>${r.a_importer}</b><span>à importer</span></div><div><b>${r.deja_importes + r.doublons_fichier}</b><span>déjà vus</span></div><div><b>${r.prestataire_inconnu}</b><span>prestataire inconnu</span></div>${r.stock_insuffisant ? `<div><b>${r.stock_insuffisant}</b><span>stock insuffisant</span></div>` : ''}<div><b>${r.anomalies}</b><span>anomalies</span></div></div>
+              <div class="m-faits grille"><div><b>${r.a_importer}</b><span>à importer</span></div><div><b>${r.deja_importes + r.doublons_fichier}</b><span>déjà vus</span></div><div><b>${r.prestataire_inconnu}</b><span>${villes ? 'ville inconnue' : 'prestataire inconnu'}</span></div>${r.stock_insuffisant ? `<div><b>${r.stock_insuffisant}</b><span>stock insuffisant</span></div>` : ''}<div><b>${r.anomalies}</b><span>anomalies</span></div></div>
               ${a.ignorees.length ? `<p class="m-note">Feuilles ignorées : ${a.ignorees.map(esc).join(', ')}${a.prets_non_importes ? ` (dont ${a.prets_non_importes} ligne(s) de prêts, non importées)` : ''}.</p>` : ''}
               ${a.prestataires.length ? `<h2 class="m-h">${ico('building')}Stocks initiaux</h2><ul class="m-ops">${a.prestataires.map((p) => `<li class="m-op"><span class="m-op-i">${ico('building')}</span><div><b>${esc(p.nom)} : ${p.stock_initial ?? '—'}</b><span>${p.nouveau ? 'nouveau prestataire' : 'prestataire existant'}</span>${pastille(p.statut)}</div></li>`).join('')}</ul>` : ''}
               ${a.odoo ? `<h2 class="m-h">${ico('database')}Stock Odoo</h2><p>${a.odoo.valeur ?? '—'} poteaux au ${esc(a.odoo.date_releve || '—')} ${a.odoo.statut === 'incomplet' ? '<span class="m-pastille mal">valeur ou date manquante : ignoré</span>' : pastille(a.odoo.statut)}</p>` : ''}
-              ${a.mouvements.length ? `<h2 class="m-h">${ico('history')}${impl ? 'Implantations' : 'Mouvements'}${a.mouvements_total > a.mouvements.length ? ` (${a.mouvements.length} premiers sur ${a.mouvements_total})` : ''}</h2><ul class="m-ops">${a.mouvements.map((m) => `<li class="m-op"><span class="m-op-i">${ico(ICONE_OP[m.type] || 'file')}</span><div><b>${esc(m.prestataire)} · ${m.type === 'RAVITAILLEMENT' ? 'Ravitaillement' : 'Implantation'} ${m.quantite}</b><span>${esc(m.date)} · ligne ${m.ligne}${impl && m.dossiers_traites !== undefined ? ' · ' + m.dossiers_traites + ' dossier(s)' : ''}${m.stock_apres !== undefined ? ' · stock restant ' + m.stock_apres : ''}${m.commentaire ? ' · ' + esc(m.commentaire) : ''}</span>${pastille(m.statut)}</div></li>`).join('')}</ul>` : ''}
+              ${a.mouvements.length ? `<h2 class="m-h">${ico('history')}${impl ? 'Implantations' : 'Mouvements'}${a.mouvements_total > a.mouvements.length ? ` (${a.mouvements.length} premiers sur ${a.mouvements_total})` : ''}</h2><ul class="m-ops">${a.mouvements.map((m) => `<li class="m-op"><span class="m-op-i">${ico(ICONE_OP[m.type] || 'file')}</span><div><b>${esc(m[entiteCle] ?? m.prestataire ?? m.ville)} · ${m.type === 'RAVITAILLEMENT' ? 'Ravitaillement' : 'Implantation'} ${m.quantite}</b><span>${esc(m.date)} · ligne ${m.ligne}${impl && m.dossiers_traites !== undefined ? ' · ' + m.dossiers_traites + ' dossier(s)' : ''}${m.stock_apres !== undefined ? ' · stock restant ' + m.stock_apres : ''}${m.commentaire ? ' · ' + esc(m.commentaire) : ''}</span>${pastille(m.statut)}</div></li>`).join('')}</ul>` : ''}
               ${a.anomalies.length ? `<h2 class="m-h">${ico('alert')}Anomalies (non importées)</h2><ul class="m-ops">${a.anomalies.map((x) => `<li class="m-op annule"><span class="m-op-i">${ico('alert')}</span><div><b>${x.ligne ? 'Ligne ' + x.ligne : esc(x.feuille || '')}</b><span>${esc(x.raison)}</span></div></li>`).join('')}</ul>` : ''}
               <button class="m-bouton pri grand" id="m-ximporter" ${aImporter ? '' : 'disabled'}>${ico('check')}Importer (${aImporter} élément${aImporter > 1 ? 's' : ''})</button>
-              <p class="m-note">${impl ? 'Chaque implantation importée est <b>déduite du stock</b> du prestataire et reste dans l\'historique (annulable). Un stock sous le seuil critique déclenche l\'alerte habituelle.' : 'Les ravitaillements importés sont traités comme venant d\'une source <b>externe</b> : le stock Odoo n\'est pas déduit. Tout reste dans l\'historique et dans l\'audit.'}</p>`;
+              <p class="m-note">${impl ? `Chaque implantation importée est <b>déduite du stock</b> ${villes ? 'de la ville' : 'du prestataire'} et reste dans l'historique (annulable). Un stock sous le seuil critique déclenche l'alerte habituelle.` : 'Les ravitaillements importés sont traités comme venant d\'une source <b>externe</b> : le stock Odoo n\'est pas déduit. Tout reste dans l\'historique et dans l\'audit.'}</p>`;
             const b = res.querySelector('#m-ximporter');
             btn.disabled = false;
             if (!b || b.disabled) return;

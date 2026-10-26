@@ -79,24 +79,30 @@ export function analyserClasseur(buffer) {
 }
 
 /**
- * Classeur d'implantations journalières -> données d'import (uniquement des IMPLANTATION, qui seront déduites du stock de chaque prestataire).
- * Colonnes reconnues (en-têtes, accents et majuscules ignorés) : Prestataire/Partenaire | Quantité/Poteaux implantés | Date (facultative) | Commentaire (facultatif).
- * Les lignes d'un même prestataire et d'une même date sont additionnées. Une quantité vide ou nulle est ignorée sans erreur.
+ * Classeur d'implantations journalières -> données d'import (uniquement des IMPLANTATION, qui seront déduites du stock de chaque prestataire,
+ * ou du stock de chaque ville de l'intérieur si cible = 'villes' — les deux stocks sont complètement séparés, voir service.js).
+ * Colonnes reconnues (en-têtes, accents et majuscules ignorés) : Prestataire/Partenaire (ou Ville, si cible='villes') |
+ * Quantité/Poteaux implantés | Date (facultative) | Dossiers traités (obligatoire) | Commentaire (facultatif).
+ * Les lignes d'une même entité et d'une même date sont additionnées. Une quantité vide ou nulle est ignorée sans erreur.
  * @param dateDefaut date (AAAA-MM-JJ) utilisée pour les lignes sans date, ou pour un fichier sans colonne date.
+ * @param cible 'prestataires' (défaut) ou 'villes'.
  */
-export function analyserImplantations(buffer, dateDefaut = null) {
+export function analyserImplantations(buffer, dateDefaut = null, cible = 'prestataires') {
   const defaut = dateDefaut ? enDate(dateDefaut) : null;
   if (dateDefaut && !defaut) throw new Error('Date par défaut invalide.');
   const { feuilles } = lireClasseur(buffer);
-  const sortie = { mode: 'implantations', prestataires: [], odoo: null, mouvements: [], anomalies: [], feuilles: feuilles.map((f) => f.nom), ignorees: [], prets_non_importes: 0 };
+  const champ = cible === 'villes' ? 'ville' : 'prestataire';
+  const libelle = cible === 'villes' ? 'Ville' : 'Prestataire';
+  const sortie = { mode: 'implantations', cible, prestataires: [], odoo: null, mouvements: [], anomalies: [], feuilles: feuilles.map((f) => f.nom), ignorees: [], prets_non_importes: 0 };
   const estQuantite = (c) => !/^date/.test(norm(c)) && /implant|quantite|poteaux|nombre|qte/.test(norm(c));
-  const entete = (f) => f.lignes.findIndex((l, i) => i < 40 && l.some((c) => /prestataire|partenaire/.test(norm(c))) && l.some(estQuantite));
+  const estEntite = (c) => (cible === 'villes' ? /ville/.test(norm(c)) : /prestataire|partenaire/.test(norm(c)));
+  const entete = (f) => f.lignes.findIndex((l, i) => i < 40 && l.some(estEntite) && l.some(estQuantite));
   const rang = (f) => (norm(f.nom).includes('implant') ? 0 : norm(f.nom).includes('mouvement') ? 1 : 2);
   const f = [...feuilles].sort((a, b) => rang(a) - rang(b)).find((x) => entete(x) >= 0);
-  if (!f) throw new Error('Aucune feuille reconnue : le classeur doit avoir des colonnes « Prestataire » et « Quantité » (ou « Poteaux implantés »), et facultativement « Date » et « Commentaire ».');
+  if (!f) throw new Error(`Aucune feuille reconnue : le classeur doit avoir des colonnes « ${libelle} » et « Quantité » (ou « Poteaux implantés »), et facultativement « Date » et « Commentaire ».`);
   sortie.ignorees = feuilles.filter((x) => x !== f).map((x) => x.nom);
   const h = entete(f), tete = f.lignes[h];
-  const cp = tete.findIndex((c) => /prestataire|partenaire/.test(norm(c)));
+  const cp = tete.findIndex(estEntite);
   const cq = tete.some((c) => /implante|implantation/.test(norm(c)) && estQuantite(c)) ? tete.findIndex((c) => /implante|implantation/.test(norm(c)) && estQuantite(c)) : tete.findIndex(estQuantite);
   const cd = tete.findIndex((c) => /^date/.test(norm(c))), ct = tete.findIndex((c) => /^type/.test(norm(c))), cc = tete.findIndex((c) => /commentaire|remarque|observation/.test(norm(c)));
   // « Dossiers traités » : colonne obligatoire (distincte du nombre de poteaux), comme dans le formulaire de saisie.
@@ -112,10 +118,10 @@ export function analyserImplantations(buffer, dateDefaut = null) {
     if (ct >= 0 && texte(l[ct]) && !/^implant/.test(norm(l[ct]))) { sortie.anomalies.push({ feuille: f.nom, ligne, raison: `ligne ignorée : type « ${texte(l[ct])} » (seules les implantations sont importées)` }); continue; }
     const date = cd >= 0 && l[cd] !== undefined && l[cd] !== '' ? enDate(l[cd]) : defaut, q = enEntier(brut);
     const dtBrut = cdt >= 0 ? l[cdt] : undefined, dt = enEntier(dtBrut);
-    const raison = !p ? 'prestataire manquant' : !date ? (cd >= 0 && l[cd] ? 'date illisible' : 'date manquante (indiquez une date par défaut)') : !(q > 0) ? 'quantité négative ou non entière'
+    const raison = !p ? `${libelle.toLowerCase()} manquant${cible === 'villes' ? 'e' : ''}` : !date ? (cd >= 0 && l[cd] ? 'date illisible' : 'date manquante (indiquez une date par défaut)') : !(q > 0) ? 'quantité négative ou non entière'
       : cdt < 0 ? 'colonne « Dossiers traités » introuvable (obligatoire)' : (dtBrut === undefined || dtBrut === null || dtBrut === '') ? 'dossiers traités manquant' : dt === null || dt < 0 ? 'dossiers traités invalide (entier positif ou nul attendu)' : null;
     if (raison) { sortie.anomalies.push({ feuille: f.nom, ligne, raison }); continue; }
-    const cle = date + '|' + p, g = groupes.get(cle) ?? { ligne, date, prestataire: p, type: 'IMPLANTATION', quantite: 0, dossiers_traites: 0, commentaires: [], lignes: 0 };
+    const cle = date + '|' + p, g = groupes.get(cle) ?? { ligne, date, [champ]: p, type: 'IMPLANTATION', quantite: 0, dossiers_traites: 0, commentaires: [], lignes: 0 };
     g.quantite += q; g.dossiers_traites += dt; g.lignes++; const c = cc >= 0 ? texte(l[cc]) : ''; if (c && !g.commentaires.includes(c)) g.commentaires.push(c);
     groupes.set(cle, g);
   }
@@ -129,7 +135,13 @@ export function analyserImplantations(buffer, dateDefaut = null) {
  * autoriserAnomalies (implantations uniquement) : au lieu de rejeter une ligne qui ferait passer un stock sous zéro, l'importe quand même comme
  * anomalie connue (statut 'ok_anomalie') et poursuit la simulation avec ce stock négatif — réservé au compte administrateur désigné (server.js). */
 export async function apercu(db, data, { autoriserAnomalies = false } = {}) {
-  const existants = new Map((await db.all('SELECT id, nom FROM prestataires')).map((p) => [p.nom, p.id]));
+  // cible : 'prestataires' (défaut, classeur général ou implantations prestataires) ou 'villes' (implantations villes de l'intérieur) —
+  // deux stocks complètement séparés (voir service.js), jamais mélangés dans cette simulation.
+  const cible = data.cible === 'villes' ? 'villes' : 'prestataires';
+  const champ = cible === 'villes' ? 'ville' : 'prestataire', table = cible, scope = cible === 'villes' ? 'VILLE' : 'TERRAIN', idCol = cible === 'villes' ? 'ville_id' : 'prestataire_id';
+  const clePrefixe = cible === 'villes' ? 'import:villemvt:' : 'import:mvt:';
+  const inconnuStatut = cible === 'villes' ? 'ville_inconnue' : 'prestataire_inconnu';
+  const existants = new Map((await db.all(`SELECT id, nom FROM ${table}`)).map((p) => [p.nom, p.id]));
   const declares = new Set(data.prestataires.map((p) => p.nom));
   const dejaCle = async (cle) => !!(await db.get('SELECT 1 FROM ops WHERE cle=?', cle));
   const prestataires = [];
@@ -143,47 +155,48 @@ export async function apercu(db, data, { autoriserAnomalies = false } = {}) {
   const odoo = data.odoo && data.odoo.valeur !== undefined && data.odoo.date_releve
     ? { ...data.odoo, statut: (await dejaCle('import:odoo:' + data.odoo.date_releve)) ? 'deja_importe' : 'ok' }
     : data.odoo ? { ...data.odoo, statut: 'incomplet' } : null;
-  // Simulation du stock de chaque prestataire. Pour un import d'implantations (souvent antidaté, parfois sur plusieurs jours), le stock ACTUEL
-  // (qui inclut des opérations plus récentes que les dates du fichier) n'a aucun sens comme point de départ : on utilise le stock tel qu'il était
-  // à la date de chaque ligne (voir stockPrestADate côté service), pas le total d'aujourd'hui.
+  // Simulation du stock de chaque entité (prestataire ou ville). Pour un import d'implantations (souvent antidaté, parfois sur plusieurs jours),
+  // le stock ACTUEL (qui inclut des opérations plus récentes que les dates du fichier) n'a aucun sens comme point de départ : on utilise le stock
+  // tel qu'il était à la date de chaque ligne (voir stockPrestADate/stockVilleADate côté service), pas le total d'aujourd'hui.
   const dateAware = data.mode === 'implantations';
   let stock, existantADate;
   if (dateAware) {
     // STOCK_INITIAL est toujours daté du jour de sa saisie (pas de l'ancienneté réelle du stock) : il compte pour toute date.
-    const historique = await db.all(`SELECT p.nom, o.date_op date, o.type, l.delta FROM lignes l JOIN ops o ON o.id=l.op_id JOIN prestataires p ON p.id=l.prestataire_id WHERE l.scope='TERRAIN' ORDER BY o.date_op`);
-    const parPresta = new Map();
-    for (const h of historique) { if (!parPresta.has(h.nom)) parPresta.set(h.nom, []); parPresta.get(h.nom).push(h); }
-    existantADate = (nom, date) => (parPresta.get(nom) ?? []).reduce((s, h) => (h.date <= date || h.type === 'STOCK_INITIAL' ? s + Number(h.delta) : s), 0);
-    stock = new Map(); // ne contient que la part « nouvelle » déjà appliquée dans cette simulation, par prestataire
+    const historique = await db.all(`SELECT e.nom, o.date_op date, o.type, l.delta FROM lignes l JOIN ops o ON o.id=l.op_id JOIN ${table} e ON e.id=l.${idCol} WHERE l.scope='${scope}' ORDER BY o.date_op`);
+    const parEntite = new Map();
+    for (const h of historique) { if (!parEntite.has(h.nom)) parEntite.set(h.nom, []); parEntite.get(h.nom).push(h); }
+    existantADate = (nom, date) => (parEntite.get(nom) ?? []).reduce((s, h) => (h.date <= date || h.type === 'STOCK_INITIAL' ? s + Number(h.delta) : s), 0);
+    stock = new Map(); // ne contient que la part « nouvelle » déjà appliquée dans cette simulation, par entité
   } else {
-    stock = new Map((await db.all("SELECT p.nom, COALESCE(SUM(l.delta),0) AS s FROM prestataires p LEFT JOIN lignes l ON l.prestataire_id=p.id AND l.scope='TERRAIN' GROUP BY p.nom")).map((x) => [x.nom, Number(x.s)]));
+    stock = new Map((await db.all(`SELECT e.nom, COALESCE(SUM(l.delta),0) AS s FROM ${table} e LEFT JOIN lignes l ON l.${idCol}=e.id AND l.scope='${scope}' GROUP BY e.nom`)).map((x) => [x.nom, Number(x.s)]));
     for (const p of prestataires) if (p.statut === 'ok') stock.set(p.nom, (stock.get(p.nom) ?? 0) + p.stock_initial);
   }
   const vus = new Set(), lignes = [];
   for (const m of data.mouvements) {
-    const signature = [m.date, m.prestataire, m.type, m.quantite].join('|');
-    let statut = !existants.has(m.prestataire) && !declares.has(m.prestataire) ? 'prestataire_inconnu' : vus.has(signature) ? 'doublon_fichier' : (await dejaCle(`import:mvt:${signature}`)) ? 'deja_importe' : 'ok';
+    const entite = m[champ];
+    const signature = [m.date, entite, m.type, m.quantite].join('|');
+    let statut = !existants.has(entite) && !declares.has(entite) ? inconnuStatut : vus.has(signature) ? 'doublon_fichier' : (await dejaCle(`${clePrefixe}${signature}`)) ? 'deja_importe' : 'ok';
     let stock_apres;
     if (statut === 'ok') {
       const delta = m.type === 'RAVITAILLEMENT' ? m.quantite : -m.quantite;
       // dateAware : « stock » ne porte ici que la part déjà appliquée des NOUVEAUX mouvements de cette simulation ; l'existant (en base) est
       // relu à la date de la ligne via existantADate, jamais depuis le total actuel.
-      const avant = dateAware ? existantADate(m.prestataire, m.date) + (stock.get(m.prestataire) ?? 0) : stock.get(m.prestataire) ?? 0;
+      const avant = dateAware ? existantADate(entite, m.date) + (stock.get(entite) ?? 0) : stock.get(entite) ?? 0;
       const apres = avant + delta;
       if (apres < 0) {
         // Autorisé uniquement pour un import de rattrapage (implantations) : importé quand même comme anomalie connue, la simulation continue avec ce stock négatif.
-        if (autoriserAnomalies && dateAware) { statut = 'ok_anomalie'; stock.set(m.prestataire, (stock.get(m.prestataire) ?? 0) + delta); stock_apres = apres; }
+        if (autoriserAnomalies && dateAware) { statut = 'ok_anomalie'; stock.set(entite, (stock.get(entite) ?? 0) + delta); stock_apres = apres; }
         else statut = 'stock_insuffisant';
-      } else { stock.set(m.prestataire, (stock.get(m.prestataire) ?? 0) + delta); stock_apres = apres; }
+      } else { stock.set(entite, (stock.get(entite) ?? 0) + delta); stock_apres = apres; }
     }
     vus.add(signature);
     lignes.push({ ...m, statut, ...(stock_apres !== undefined ? { stock_apres } : {}) });
   }
   const compte = (k) => lignes.filter((l) => l.statut === k).length;
   return {
-    mode: data.mode ?? 'general', feuilles: data.feuilles, ignorees: data.ignorees, prets_non_importes: data.prets_non_importes, anomalies: data.anomalies,
+    mode: data.mode ?? 'general', cible, feuilles: data.feuilles, ignorees: data.ignorees, prets_non_importes: data.prets_non_importes, anomalies: data.anomalies,
     prestataires, odoo, mouvements: lignes.slice(0, 500), mouvements_total: lignes.length,
-    resume: { a_importer: compte('ok') + compte('ok_anomalie'), anomalies_stock: compte('ok_anomalie'), deja_importes: compte('deja_importe'), doublons_fichier: compte('doublon_fichier'), prestataire_inconnu: compte('prestataire_inconnu'), stock_insuffisant: compte('stock_insuffisant'), anomalies: data.anomalies.length,
+    resume: { a_importer: compte('ok') + compte('ok_anomalie'), anomalies_stock: compte('ok_anomalie'), deja_importes: compte('deja_importe'), doublons_fichier: compte('doublon_fichier'), prestataire_inconnu: compte(inconnuStatut), stock_insuffisant: compte('stock_insuffisant'), anomalies: data.anomalies.length,
       prestataires_nouveaux: prestataires.filter((p) => p.nouveau).length },
   };
 }
@@ -192,6 +205,7 @@ export async function apercu(db, data, { autoriserAnomalies = false } = {}) {
 export async function importerClasseur(db, user, data, service = null, options = {}) {
   const rapport = await importer(db, data, user, service, options);
   const resume = { prestataires: rapport.prestataires, stocks_initiaux: rapport.stocks_initiaux, odoo: rapport.odoo, importees: rapport.importees.length, doublons: rapport.doublons.length, rejetees: rapport.rejetees.length };
-  await db.run('INSERT INTO audit(ts,user_id,action,detail) VALUES (?,?,?,?)', new Date().toISOString(), user.id, data.mode === 'implantations' ? 'IMPORT_IMPLANTATIONS' : 'IMPORT_EXCEL', JSON.stringify(resume));
+  const action = data.mode === 'implantations' ? (data.cible === 'villes' ? 'IMPORT_IMPLANTATIONS_VILLES' : 'IMPORT_IMPLANTATIONS') : 'IMPORT_EXCEL';
+  await db.run('INSERT INTO audit(ts,user_id,action,detail) VALUES (?,?,?,?)', new Date().toISOString(), user.id, action, JSON.stringify(resume));
   return { ...rapport, resume };
 }

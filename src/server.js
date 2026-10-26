@@ -207,10 +207,11 @@ export function createApp(db, { pushOptions = pushDepuisEnv(), trustProxy = env(
     need(user, 'lire');
     if (importXlsx && m === 'POST') {
       const implantations = q.type === 'implantations';
+      const cible = q.cible === 'villes' ? 'villes' : 'prestataires';
       need(user, implantations ? 'implantation' : '*'); // administrateurs et super administrateur
       const tampon = await readRaw(req, LIMITES_XLSX.archive);
       let data;
-      try { data = implantations ? analyserImplantations(tampon, q.date) : analyserClasseur(tampon); } catch (e) { throw new AppError('IMPORT', e.message, 400); }
+      try { data = implantations ? analyserImplantations(tampon, q.date, cible) : analyserClasseur(tampon); } catch (e) { throw new AppError('IMPORT', e.message, 400); }
       // Import de rattrapage (implantations anciennes) : forcer les anomalies de stock négatif, réservé au compte administrateur désigné.
       const autoriserAnomalies = implantations && q.autoriser_anomalies === '1' && svc.peutModifier(user);
       if (q.mode === 'importer') { const rapport = await importerClasseur(db, user, data, svc, { autoriserAnomalies }); notify({ type: 'change' }); return send(res, 200, rapport); }

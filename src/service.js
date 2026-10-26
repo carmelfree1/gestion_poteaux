@@ -98,6 +98,9 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
   // Stock des villes de l'intérieur : complètement séparé de celui des prestataires (aucun rapprochement entre les deux).
   const stockVille = async (id) =>
     (await db.get("SELECT COALESCE(SUM(delta),0) s FROM lignes WHERE scope='VILLE' AND ville_id=?", id)).s;
+  // Même principe que stockPrestADate, pour une ville (import ou saisie antidatée).
+  const stockVilleADate = async (id, date) =>
+    (await db.get("SELECT COALESCE(SUM(l.delta),0) s FROM lignes l JOIN ops o ON o.id=l.op_id WHERE l.scope='VILLE' AND l.ville_id=? AND (o.date_op<=? OR o.type='STOCK_INITIAL')", id, date)).s;
   const currentRef = () => db.get('SELECT * FROM refs_odoo ORDER BY id DESC LIMIT 1');
   async function odooState() {
     const ref = await currentRef();
@@ -153,7 +156,7 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
         avant = dateAware ? await stockPrestADate(l.prestataire_id, date) : await stockPrest(l.prestataire_id);
         nom = (await db.get('SELECT nom FROM prestataires WHERE id=?', l.prestataire_id)).nom;
       } else if (l.scope === 'VILLE') {
-        avant = await stockVille(l.ville_id);
+        avant = dateAware ? await stockVilleADate(l.ville_id, date) : await stockVille(l.ville_id);
         nom = (await db.get('SELECT nom FROM villes WHERE id=?', l.ville_id)).nom;
       } else {
         const o = await odooState();
@@ -722,8 +725,11 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
   async function implantationVille(user, b) {
     need(user, 'implantation');
     const q = qty(b.quantite, 'Le nombre de poteaux implantés'), v = await ville(b.ville_id), date = dateOk(b.date), dossiers = dossiersOk(b.dossiers_traites);
+    // Import de rattrapage : même principe que implantation() (voir ce commentaire), pour les villes de l'intérieur.
+    const forcer = b.forcer_anomalie === true && peutModifier(user);
+    const commentaire = [txt(b.commentaire, 500, 'Le commentaire'), forcer ? 'Import de rattrapage : stock théorique négatif au moment de l\'import (anomalie connue, à rapprocher).' : null].filter(Boolean).join(' – ') || null;
     return run((pend) => applyOp({
-      type: 'IMPLANTATION_VILLE', controle: b, cle: b.cle, date, user, commentaire: txt(b.commentaire, 500, 'Le commentaire'), dateAware: true, dossiers_traites: dossiers,
+      type: 'IMPLANTATION_VILLE', controle: b, cle: b.cle, date, user, commentaire, allowNegative: forcer, dateAware: true, dossiers_traites: dossiers,
       lignes: [{ scope: 'VILLE', ville_id: v.id, delta: -q }],
     }, pend));
   }

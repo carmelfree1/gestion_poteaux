@@ -32,6 +32,29 @@ export async function importer(db, data, acteur = null, service = null, { autori
   if (!admin) throw new Error('Aucun administrateur : créez les comptes avant l\'import.');
   const svc = service ?? createService(db); // le service du serveur déclenche les alertes de stock critique et le temps réel
   const rapport = { prestataires: 0, stocks_initiaux: 0, odoo: null, importees: [], doublons: [], rejetees: [], a_verifier: [] };
+  // Implantations villes de l'intérieur : stock complètement séparé de celui des prestataires (voir service.js) ; ni stock initial ni stock Odoo
+  // ne sont concernés par ce mode (data.prestataires et data.odoo sont toujours vides pour un import de ce type, voir import_excel.js).
+  if (data.cible === 'villes') {
+    const champ = 'ville';
+    const villeId = async (nom) => (await db.get('SELECT id FROM villes WHERE nom=?', String(nom).trim().toUpperCase()))?.id;
+    const vus = new Set();
+    for (const m of data.mouvements ?? []) {
+      const vid = await villeId(m[champ]);
+      const signature = [m.date, m[champ], m.type, m.quantite].join('|');
+      if (!vid) { rapport.rejetees.push({ ligne: m.ligne, raison: `ville inconnue : ${m[champ]}` }); continue; }
+      if (!Number.isInteger(m.quantite) || m.quantite <= 0 || !m.date) { rapport.rejetees.push({ ligne: m.ligne, raison: 'quantité ou date invalide' }); continue; }
+      if (vus.has(signature)) { rapport.a_verifier.push({ ligne: m.ligne, raison: 'ligne identique à une ligne précédente (doublon possible) – importée une seule fois' }); rapport.doublons.push(`ligne ${m.ligne}`); continue; }
+      vus.add(signature);
+      try {
+        const cle = `import:villemvt:${signature}`;
+        const b = { cle, doublon_confirme: true, date: m.date, ville_id: vid, quantite: m.quantite, dossiers_traites: m.dossiers_traites, commentaire: [m.commentaire, 'Import Excel'].filter(Boolean).join(' – '), forcer_anomalie: autoriserAnomalies };
+        const r = await svc.implantationVille(admin, b);
+        (r.doublon ? rapport.doublons : rapport.importees).push(`ligne ${m.ligne}`);
+      } catch (e) { rapport.rejetees.push({ ligne: m.ligne, raison: e.message }); }
+    }
+    await svc.alertesInitiales(admin);
+    return rapport;
+  }
 
   for (const p of data.prestataires ?? []) {
     const r = await db.run('INSERT INTO prestataires(nom) VALUES (?) ON CONFLICT (nom) DO NOTHING', p.nom.trim().toUpperCase());
