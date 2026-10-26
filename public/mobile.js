@@ -261,6 +261,8 @@ const VUES = {
           ${kpi('', 'database', 'Stock Odoo', o ? o.disponible : '—', o ? `Au ${esc(o.date_releve)}` : 'Non renseigné')}
           ${kpi('', 'building', 'Prestataires', d.terrain.total, `${d.stocks.length} suivis`)}
           ${kpi(critiques.length ? 'alerte' : '', 'alert', 'Critiques', d.terrain.critiques, critiques.length ? 'À ravitailler' : 'Tout conforme')}
+          ${kpi('', 'building', 'Villes de l\'intérieur', d.villes.total, `${d.villes.stocks.length} suivie${d.villes.stocks.length > 1 ? 's' : ''}`)}
+          ${kpi('', 'file', 'Dossiers traités', ind.dossiers_traites_total, 'Prestataires + villes')}
         </div>
         ${d.total.avertissement ? `<p class="m-note">${esc(d.total.avertissement)}</p>` : ''}
 

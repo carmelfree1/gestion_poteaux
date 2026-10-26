@@ -325,7 +325,7 @@ const ICONE_OPERATION = { IMPLANTATION: 'pin', RAVITAILLEMENT: 'truck', TRANSFER
 const PAGES_DASHBOARD = async () => {
   const d = await api('/dashboard');
   const o = d.odoo, ind = d.indicateurs, critiques = d.stocks.filter((s) => s.etat === 'CRITIQUE' || s.etat === 'ANOMALIE');
-  const kpi = (cls, titre, valeur, pied, vers, icone = 'arrow-up-right') => `<article class="kpi ${cls}"><header><h3>${titre}</h3><button class="rond" data-go="${vers}" aria-label="Ouvrir : ${titre}">${ico(icone)}</button></header><p class="chiffre">${valeur}</p><p class="pied">${pied}</p></article>`;
+  const kpi = (cls, titre, valeur, pied, vers, icone = 'arrow-up-right') => `<article class="kpi ${cls}"><header><h3>${titre}</h3>${vers ? `<button class="rond" data-go="${vers}" aria-label="Ouvrir : ${titre}">${ico(icone)}</button>` : ''}</header><p class="chiffre">${valeur}</p><p class="pied">${pied}</p></article>`;
   const alertes = critiques.length
     ? `<ul class="liste-al">${critiques.slice(0, 5).map((s) => `<li class="etat-${s.etat}"><span class="pt"></span><div><b>${esc(s.nom)}</b><small>${s.stock} poteau${s.stock > 1 ? 'x' : ''} restant${s.stock > 1 ? 's' : ''}</small></div>${tagEtat(s.etat)}</li>`).join('')}</ul>
        ${me.droits.includes('ravitaillement') ? `<button class="pri large" data-go="ravitaillements">${ico('truck')}Planifier un ravitaillement</button>` : ''}`
@@ -347,6 +347,8 @@ const PAGES_DASHBOARD = async () => {
       ${kpi('', 'Stock Odoo', o ? o.disponible : '—', o ? `Référence ${o.reference} au ${esc(o.date_releve)}` : 'Aucune référence saisie', 'odoo')}
       ${kpi('', 'Chez les prestataires', d.terrain.total, `${d.stocks.length} prestataire${d.stocks.length > 1 ? 's' : ''} suivis`, 'stocks')}
       ${kpi(critiques.length ? 'kpi-alerte' : '', 'Stocks critiques', d.terrain.critiques, critiques.length ? 'À ravitailler en priorité' : 'Tout est conforme', 'alertes')}
+      ${kpi('', 'Villes de l\'intérieur', d.villes.total, `${d.villes.stocks.length} ville${d.villes.stocks.length > 1 ? 's' : ''} suivie${d.villes.stocks.length > 1 ? 's' : ''}`, 'villes')}
+      ${kpi('', 'Dossiers traités', ind.dossiers_traites_total, 'Prestataires + villes de l\'intérieur')}
     </div>
     ${d.total.avertissement ? `<div class="warn">${esc(d.total.avertissement)}</div>` : ''}
     <div class="dash">
