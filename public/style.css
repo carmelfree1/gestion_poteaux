@@ -292,6 +292,10 @@ dialog.dlg-mod{border-radius:var(--rayon);box-shadow:var(--ombre)}
 .legende-b{margin:12px 0 0 38px}
 .legende-b .pt{display:inline-block;width:10px;height:10px;margin:0 6px 0 14px;border-radius:50%;background:var(--c)}
 .legende-b .pt:first-child{margin-left:0}
+.barres .tw{margin-top:16px;padding:0;border:0;border-top:1px solid var(--bord);border-radius:0;background:none;box-shadow:none}
+.barres .tw table{font-size:13px}
+.barres .tw th,.barres .tw td{padding:8px 6px;border-bottom:1px solid var(--bord);text-align:left}
+.barres .tw th:not(:first-child),.barres .tw td:not(:first-child){text-align:right}
 
 /* Alertes, opérations, anneau, activité, prêts */
 .liste-al,.liste-ops,.legende{margin:0;padding:0;list-style:none}

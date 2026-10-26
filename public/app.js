@@ -297,7 +297,13 @@ function barres(stocks, seuils) {
       <i class="seuil crit" style="bottom:${pos(seuils.critique)}%"><b>${seuils.critique}</b></i><i class="seuil vig" style="bottom:${pos(seuils.vigilance)}%"><b>${seuils.vigilance}</b></i>
       <div class="cols">${stocks.map((s) => `<button type="button" class="col etat-${s.etat}" data-presta="${s.id}" title="${esc(s.nom)} : ${s.stock} poteaux, ${ETAT_TXT[s.etat]} · voir les mouvements"><span class="v">${s.stock}</span><i style="height:${pos(Math.max(s.stock, 0))}%"></i></button>`).join('')}</div></div>
     <div class="noms">${stocks.map((s) => `<span title="${esc(s.nom)}">${esc(s.nom)}</span>`).join('')}</div>
-    <p class="live legende-b"><span class="pt etat-CONFORME"></span>Conforme <span class="pt etat-VIGILANCE"></span>Vigilance (jusqu'à ${seuils.vigilance}) <span class="pt etat-CRITIQUE"></span>Critique (jusqu'à ${seuils.critique})</p></div>`;
+    <p class="live legende-b"><span class="pt etat-CONFORME"></span>Conforme <span class="pt etat-VIGILANCE"></span>Vigilance (jusqu'à ${seuils.vigilance}) <span class="pt etat-CRITIQUE"></span>Critique (jusqu'à ${seuils.critique})</p></div>
+    ${tableImplDossiers(stocks, 'Prestataire')}`;
+}
+// Détail par ligne (prestataire ou ville) des cumuls « poteaux implantés » et « dossiers traités », sous chaque histogramme.
+function tableImplDossiers(stocks, colonne) {
+  return table([colonne, 'Poteaux implantés', 'Dossiers traités'],
+    stocks.map((s) => [esc(s.nom), s.implantes ?? 0, s.dossiers ?? 0]));
 }
 // Même principe que barres(), pour les villes de l'intérieur (stock totalement séparé des prestataires) : aucune navigation
 // vers l'historique des prestataires (data-ville, pas data-presta), ouvre juste la page Villes de l'intérieur.
@@ -310,7 +316,8 @@ function barresVilles(stocks, seuils) {
       <i class="seuil crit" style="bottom:${pos(seuils.critique)}%"><b>${seuils.critique}</b></i><i class="seuil vig" style="bottom:${pos(seuils.vigilance)}%"><b>${seuils.vigilance}</b></i>
       <div class="cols">${stocks.map((s) => `<button type="button" class="col etat-${s.etat}" data-go="villes" title="${esc(s.nom)} : ${s.stock} poteaux, ${ETAT_TXT[s.etat]} · voir les villes de l'intérieur"><span class="v">${s.stock}</span><i style="height:${pos(Math.max(s.stock, 0))}%"></i></button>`).join('')}</div></div>
     <div class="noms">${stocks.map((s) => `<span title="${esc(s.nom)}">${esc(s.nom)}</span>`).join('')}</div>
-    <p class="live legende-b"><span class="pt etat-CONFORME"></span>Conforme <span class="pt etat-VIGILANCE"></span>Vigilance (jusqu'à ${seuils.vigilance}) <span class="pt etat-CRITIQUE"></span>Critique (jusqu'à ${seuils.critique})</p></div>`;
+    <p class="live legende-b"><span class="pt etat-CONFORME"></span>Conforme <span class="pt etat-VIGILANCE"></span>Vigilance (jusqu'à ${seuils.vigilance}) <span class="pt etat-CRITIQUE"></span>Critique (jusqu'à ${seuils.critique})</p></div>
+    ${tableImplDossiers(stocks, 'Ville')}`;
 }
 // Anneau des états : part des prestataires conformes / en vigilance / critiques.
 function anneau(stocks) {
@@ -346,6 +353,7 @@ const PAGES_DASHBOARD = async () => {
       ${kpi('kpi-pri', 'Stock total', d.total.valeur ?? '—', d.total.valeur == null ? 'À additionner : voir Paramètres' : `${ico('trending-up')}Odoo + prestataires + villes`, 'stocks')}
       ${kpi('', 'Stock Odoo', o ? o.disponible : '—', o ? `Référence ${o.reference} au ${esc(o.date_releve)}` : 'Aucune référence saisie', 'odoo')}
       ${kpi('', 'Chez les prestataires', d.terrain.total, `${d.stocks.length} prestataire${d.stocks.length > 1 ? 's' : ''} suivis`, 'stocks')}
+      ${kpi('', 'Stock total Abidjan', o ? o.disponible + d.terrain.total : '—', o ? 'Odoo + prestataires' : 'Stock Odoo non renseigné', 'stocks')}
       ${kpi(critiques.length ? 'kpi-alerte' : '', 'Stocks critiques', d.terrain.critiques, critiques.length ? 'À ravitailler en priorité' : 'Tout est conforme', 'alertes')}
       ${kpi('', 'Villes de l\'intérieur', d.villes.total, `${d.villes.stocks.length} ville${d.villes.stocks.length > 1 ? 's' : ''} suivie${d.villes.stocks.length > 1 ? 's' : ''}`, 'villes')}
       ${kpi('', 'Dossiers traités', ind.dossiers_traites_total, 'Prestataires + villes de l\'intérieur')}

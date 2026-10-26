@@ -68,6 +68,7 @@ body.mobile #toast{left:12px;right:12px;max-width:none;bottom:calc(90px + env(sa
 .m-val{grid-area:val;font:600 32px/1 var(--titre);font-variant-numeric:tabular-nums;text-align:right}
 .m-ligne .m-piste,.m-carte-presta .m-piste{grid-area:piste}
 .m-ligne .m-etat{grid-area:etat}
+.m-sous{display:block;margin:-4px 0 10px;color:var(--mut);font-size:12px}
 .m-etat{font-size:13px;color:var(--mut)}
 .m-piste{position:relative;display:block;height:12px;background:color-mix(in srgb,var(--bord) 45%,transparent)}
 .m-piste i{position:absolute;inset:0 auto 0 0;background:var(--c,var(--mut))}
