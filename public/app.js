@@ -300,9 +300,9 @@ function barres(stocks, seuils) {
     <p class="live legende-b"><span class="pt etat-CONFORME"></span>Conforme <span class="pt etat-VIGILANCE"></span>Vigilance (jusqu'à ${seuils.vigilance}) <span class="pt etat-CRITIQUE"></span>Critique (jusqu'à ${seuils.critique})</p></div>
     ${tableImplDossiers(stocks, 'Prestataire')}`;
 }
-// Détail par ligne (prestataire ou ville) des cumuls « poteaux implantés » et « dossiers traités », sous chaque histogramme.
+// Détail par ligne (prestataire ou ville) des poteaux implantés et dossiers traités DU JOUR (pas le cumul total), sous chaque histogramme.
 function tableImplDossiers(stocks, colonne) {
-  return table([colonne, 'Poteaux implantés', 'Dossiers traités'],
+  return table([colonne, 'Poteaux implantés aujourd\'hui', 'Dossiers traités aujourd\'hui'],
     stocks.map((s) => [esc(s.nom), s.implantes ?? 0, s.dossiers ?? 0]));
 }
 // Même principe que barres(), pour les villes de l'intérieur (stock totalement séparé des prestataires) : aucune navigation

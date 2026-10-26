@@ -273,7 +273,7 @@ const VUES = {
             : `<p class="m-note">${ico('check')} Tous les prestataires sont au-dessus du seuil de ${d.seuils.critique} poteaux.</p>`}</section>
 
         <section class="m-carte"><h2 class="m-h" style="margin-top:0">${ico('gauge')}Stock par prestataire</h2>
-          <ul class="m-liste">${d.stocks.map((s) => `<li><button class="m-ligne etat-${s.etat}" data-presta="${s.id}"><span class="m-nom">${esc(s.nom)}</span><b class="m-val">${s.stock}</b>${jauge(s.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[s.etat]}</span></button><small class="m-sous">${s.implantes ?? 0} implanté${(s.implantes ?? 0) > 1 ? 's' : ''} · ${s.dossiers ?? 0} dossier${(s.dossiers ?? 0) > 1 ? 's' : ''} traité${(s.dossiers ?? 0) > 1 ? 's' : ''}</small></li>`).join('')}</ul>
+          <ul class="m-liste">${d.stocks.map((s) => `<li><button class="m-ligne etat-${s.etat}" data-presta="${s.id}"><span class="m-nom">${esc(s.nom)}</span><b class="m-val">${s.stock}</b>${jauge(s.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[s.etat]}</span></button><small class="m-sous">Aujourd'hui : ${s.implantes ?? 0} implanté${(s.implantes ?? 0) > 1 ? 's' : ''} · ${s.dossiers ?? 0} dossier${(s.dossiers ?? 0) > 1 ? 's' : ''} traité${(s.dossiers ?? 0) > 1 ? 's' : ''}</small></li>`).join('')}</ul>
           <p class="m-note">Repères : critique jusqu'à ${d.seuils.critique}, vigilance jusqu'à ${d.seuils.vigilance}.</p></section>
 
         <section class="m-carte">${anneauMobile(d.stocks)}</section>
@@ -318,7 +318,7 @@ const VUES = {
     return {
       titre: 'Villes de l\'intérieur',
       html: `<div class="m-actions">${droit('ravitaillement') ? `<button class="m-bouton pri" id="m-rv">${ico('truck')}Ravitailler</button>` : ''}${droit('implantation') ? `<button class="m-bouton" id="m-iv">${ico('pin')}Implanter</button>` : ''}${droit('implantation') ? `<button class="m-bouton" id="m-ix">${ico('file')}Import Excel</button>` : ''}</div>
-        <ul class="m-liste">${tri.map((v) => `<li><button class="m-ligne etat-${v.etat}"><span class="m-nom">${esc(v.nom)}</span><b class="m-val">${v.stock}</b>${jauge(v.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[v.etat]}</span></button><small class="m-sous">${v.implantes ?? 0} implanté${(v.implantes ?? 0) > 1 ? 's' : ''} · ${v.dossiers ?? 0} dossier${(v.dossiers ?? 0) > 1 ? 's' : ''} traité${(v.dossiers ?? 0) > 1 ? 's' : ''}</small></li>`).join('')}</ul>
+        <ul class="m-liste">${tri.map((v) => `<li><button class="m-ligne etat-${v.etat}"><span class="m-nom">${esc(v.nom)}</span><b class="m-val">${v.stock}</b>${jauge(v.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[v.etat]}</span></button><small class="m-sous">Aujourd'hui : ${v.implantes ?? 0} implanté${(v.implantes ?? 0) > 1 ? 's' : ''} · ${v.dossiers ?? 0} dossier${(v.dossiers ?? 0) > 1 ? 's' : ''} traité${(v.dossiers ?? 0) > 1 ? 's' : ''}</small></li>`).join('')}</ul>
         ${vs.length ? '' : vide('Aucune ville enregistrée.')}`,
       lier(z) {
         z.querySelector('#m-rv')?.addEventListener('click', () => ouvrir('form', { type: 'ravitaillement_ville' }));

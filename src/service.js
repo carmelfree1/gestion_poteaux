@@ -468,16 +468,16 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
 
   // ---------- Lectures ----------
   async function stocks() {
-    const t = await seuils();
+    const t = await seuils(), today = todayStr();
     const rows = await db.all(`SELECT p.id, p.nom, COALESCE(SUM(l.delta),0) AS stock,
         (SELECT MAX(o.date_op) FROM ops o WHERE o.type='RAVITAILLEMENT' AND o.statut='VALIDE'
            AND EXISTS (SELECT 1 FROM lignes x WHERE x.op_id=o.id AND x.prestataire_id=p.id)) AS dernier_ravitaillement,
         (SELECT COALESCE(SUM(-l2.delta),0) FROM lignes l2 JOIN ops o2 ON o2.id=l2.op_id
-           WHERE l2.scope='TERRAIN' AND l2.prestataire_id=p.id AND o2.type='IMPLANTATION' AND o2.statut='VALIDE') AS implantes,
+           WHERE l2.scope='TERRAIN' AND l2.prestataire_id=p.id AND o2.type='IMPLANTATION' AND o2.statut='VALIDE' AND o2.date_op=?) AS implantes,
         (SELECT COALESCE(SUM(o3.dossiers_traites),0) FROM lignes l3 JOIN ops o3 ON o3.id=l3.op_id
-           WHERE l3.scope='TERRAIN' AND l3.prestataire_id=p.id AND o3.type='IMPLANTATION' AND o3.statut='VALIDE') AS dossiers
+           WHERE l3.scope='TERRAIN' AND l3.prestataire_id=p.id AND o3.type='IMPLANTATION' AND o3.statut='VALIDE' AND o3.date_op=?) AS dossiers
       FROM prestataires p LEFT JOIN lignes l ON l.prestataire_id=p.id AND l.scope='TERRAIN'
-      WHERE p.actif=1 GROUP BY p.id, p.nom ORDER BY p.nom`);
+      WHERE p.actif=1 GROUP BY p.id, p.nom ORDER BY p.nom`, today, today);
     return rows.map((r) => ({ id: r.id, nom: r.nom, stock: r.stock, etat: etatAvec(r.stock, t), dernier_ravitaillement: r.dernier_ravitaillement, implantes: r.implantes, dossiers: r.dossiers }));
   }
   const net = async (type, extra = '', args = []) => (await db.get(
@@ -486,14 +486,14 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
 
   // Villes de l'intérieur : stock séparé de celui des prestataires (même principe, sans rapport avec lui).
   async function stocksVilles() {
-    const t = await seuils();
+    const t = await seuils(), today = todayStr();
     const rows = await db.all(`SELECT v.id, v.nom, COALESCE(SUM(l.delta),0) AS stock,
         (SELECT COALESCE(SUM(-l2.delta),0) FROM lignes l2 JOIN ops o2 ON o2.id=l2.op_id
-           WHERE l2.scope='VILLE' AND l2.ville_id=v.id AND o2.type='IMPLANTATION_VILLE' AND o2.statut='VALIDE') AS implantes,
+           WHERE l2.scope='VILLE' AND l2.ville_id=v.id AND o2.type='IMPLANTATION_VILLE' AND o2.statut='VALIDE' AND o2.date_op=?) AS implantes,
         (SELECT COALESCE(SUM(o3.dossiers_traites),0) FROM lignes l3 JOIN ops o3 ON o3.id=l3.op_id
-           WHERE l3.scope='VILLE' AND l3.ville_id=v.id AND o3.type='IMPLANTATION_VILLE' AND o3.statut='VALIDE') AS dossiers
+           WHERE l3.scope='VILLE' AND l3.ville_id=v.id AND o3.type='IMPLANTATION_VILLE' AND o3.statut='VALIDE' AND o3.date_op=?) AS dossiers
       FROM villes v LEFT JOIN lignes l ON l.ville_id=v.id AND l.scope='VILLE'
-      WHERE v.actif=1 GROUP BY v.id, v.nom ORDER BY v.nom`);
+      WHERE v.actif=1 GROUP BY v.id, v.nom ORDER BY v.nom`, today, today);
     return rows.map((r) => ({ id: r.id, nom: r.nom, stock: r.stock, etat: etatAvec(r.stock, t), implantes: r.implantes, dossiers: r.dossiers }));
   }
 
