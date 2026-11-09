@@ -142,6 +142,22 @@ test('ajuster le stock (+/-) : réservé au compte désigné, comme Modifier ; l
     const retire = await adm('/regularisations', 'POST', { cible: 'TERRAIN', prestataire_id: a, delta: -4, motif: 'poteaux cassés' });
     assert.equal(retire.status, 200);
     assert.equal((await stocks())['PRESTA A'], avant + 6);
+
+    // Ajustement sur une ville de l'intérieur
+    const vCree = await sup('/villes', 'POST', { nom: 'SOUBRE' });
+    assert.equal(vCree.status, 200);
+    const villeId = vCree.data.id;
+    const vRefuse = await sup('/regularisations', 'POST', { cible: 'VILLE', ville_id: villeId, delta: 25, motif: 'inventaire' });
+    assert.equal(vRefuse.status, 403);
+    const vOk = await adm('/regularisations', 'POST', { cible: 'VILLE', ville_id: villeId, delta: 25, motif: 'inventaire physique ville' });
+    assert.equal(vOk.status, 200);
+    const vStocks = (await adm('/villes/stocks')).data;
+    assert.equal(vStocks.find((v) => v.id === villeId)?.stock, 25);
+    const vRetire = await adm('/regularisations', 'POST', { cible: 'VILLE', ville_id: villeId, delta: -5, motif: 'perte' });
+    assert.equal(vRetire.status, 200);
+    const vStocks2 = (await adm('/villes/stocks')).data;
+    assert.equal(vStocks2.find((v) => v.id === villeId)?.stock, 20);
+
     // Sans compte désigné (variable absente) : personne ne peut ajuster
     const sans = await demarre('');
     try {

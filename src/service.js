@@ -350,6 +350,12 @@ export function createService(db, { notify = () => 0, onAlert = null, onSessions
       need(user, 'regul_odoo');
       return run((pend) => applyOp({ type: 'REGUL_ODOO', cle: b.cle, date, user, commentaire: motif, allowNegative: false, lignes: [{ scope: 'ODOO', delta }] }, pend));
     }
+    if (b.cible === 'VILLE') {
+      need(user, 'regul_terrain');
+      if (!peutModifier(user)) throw new AppError('INTERDIT', 'Seul le compte administrateur désigné peut ajuster le stock d\'une ville.', 403);
+      const v = await ville(b.ville_id);
+      return run((pend) => applyOp({ type: 'REGUL_TERRAIN', cle: b.cle, date, user, commentaire: motif, allowNegative: user.role === 'admin', lignes: [{ scope: 'VILLE', ville_id: v.id, delta }] }, pend));
+    }
     need(user, 'regul_terrain');
     if (!peutModifier(user)) throw new AppError('INTERDIT', 'Seul le compte administrateur désigné peut ajuster le stock d\'un prestataire.', 403);
     const p = await prest(b.prestataire_id);

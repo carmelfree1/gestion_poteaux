@@ -396,7 +396,7 @@ const PAGES = {
 
   // Villes de l'intérieur : stock totalement séparé de celui des prestataires (aucun rapprochement entre les deux).
   async villes(el) {
-    const vs = await api('/villes/stocks');
+    const vs = await api('/villes/stocks'), peutAjuster = me.droits.includes('regul_terrain');
     const canRav = me.droits.includes('ravitaillement'), canImp = me.droits.includes('implantation');
     const actions = [...(canRav ? [['ravitaillement', 'Ravitaillement : livraison à une ville']] : []), ...(canImp ? [['implantation', 'Implantation : poteaux posés']] : [])];
     const { page, nav } = pager(vs, 'pVilles');
@@ -407,8 +407,15 @@ const PAGES = {
       <div id="b-dossiers" hidden><label>Dossiers traités</label><input name="dossiers_traites" type="number" min="0" step="1"></div>
       <label>Commentaire</label><input name="commentaire">
       <p class="err" id="e"></p><button class="pri" id="fb">Enregistrer</button></form><br>` : '')
-      + table(['Ville', 'Stock disponible', 'État'], page.map((v) => [`<b>${esc(v.nom)}</b>`, v.stock, tagEtat(v.etat)]), 'Aucune ville enregistrée. Un super administrateur peut en ajouter dans Super administration.') + nav;
+      + table(['Ville', 'Stock disponible', 'État', ...(peutAjuster ? ['Ajuster'] : [])], page.map((v) => [`<b>${esc(v.nom)}</b>`, v.stock, tagEtat(v.etat),
+        ...(peutAjuster ? [`<button class="rond" data-ajuste-ville="${v.id}" data-sens="1" title="Ajouter des poteaux à ${esc(v.nom)}" aria-label="Ajouter des poteaux à ${esc(v.nom)}">${ico('plus')}</button> <button class="rond" data-ajuste-ville="${v.id}" data-sens="-1" title="Retirer des poteaux à ${esc(v.nom)}" aria-label="Retirer des poteaux à ${esc(v.nom)}">${ico('minus')}</button>`] : [])]), 'Aucune ville enregistrée. Un super administrateur peut en ajouter dans Super administration.') + nav;
     bindPager(el, () => PAGES.villes(el));
+    if (peutAjuster) {
+      el.querySelectorAll('[data-ajuste-ville]').forEach((b) => (b.onclick = () => {
+        const v = vs.find((x) => String(x.id) === b.dataset.ajusteVille);
+        ajusterStock(v, Number(b.dataset.sens), 'VILLE').catch((er) => toast(er.message));
+      }));
+    }
     const f = $('#f');
     if (!f) return;
     const act = $('#act'), bd = $('#b-dossiers'), bdInput = bd.querySelector('input');
@@ -914,13 +921,14 @@ function attribuerDemande(d) {
   });
 }
 
-// Fenêtre d'ajustement rapide du stock d'un prestataire (+ ou −) : une régularisation simple, avec motif obligatoire, tracée dans l'historique.
-function ajusterStock(presta, sens) {
+// Fenêtre d'ajustement rapide du stock d'un prestataire ou d'une ville (+ ou −) : une régularisation simple, avec motif obligatoire, tracée dans l'historique.
+function ajusterStock(cibleObj, sens, cible = 'TERRAIN') {
   return new Promise((resolve, reject) => {
+    const isVille = cible === 'VILLE';
     const dlg = document.createElement('dialog');
     dlg.className = 'dlg-mod';
-    dlg.innerHTML = `<form class="form" id="af"><h3>${sens > 0 ? 'Ajouter' : 'Retirer'} des poteaux · ${esc(presta.nom)}</h3>
-      <p class="live">Stock actuel : <b>${presta.stock}</b></p>
+    dlg.innerHTML = `<form class="form" id="af"><h3>${sens > 0 ? 'Ajouter' : 'Retirer'} des poteaux · ${esc(cibleObj.nom)}</h3>
+      <p class="live">Stock actuel : <b>${cibleObj.stock}</b></p>
       <label>Quantité ${sens > 0 ? 'à ajouter' : 'à retirer'}</label><input name="quantite" type="number" min="1" step="1" required autofocus>
       <label>Motif (obligatoire)</label><input name="motif" required placeholder="Ex. inventaire physique, poteaux cassés…">
       <p class="err" id="ae"></p>
@@ -932,9 +940,12 @@ function ajusterStock(presta, sens) {
     dlg.querySelector('#af').onsubmit = async (e) => {
       e.preventDefault(); dlg.querySelector('#ae').textContent = '';
       const b = Object.fromEntries(new FormData(e.target)), q = Number(b.quantite);
-      if (!confirm(`${sens > 0 ? 'Ajouter' : 'Retirer'} ${q} poteau(x) ${sens > 0 ? 'à' : 'de'} ${presta.nom} ? Stock actuel : ${presta.stock}, nouveau stock : ${presta.stock + sens * q}.`)) return;
+      if (!confirm(`${sens > 0 ? 'Ajouter' : 'Retirer'} ${q} poteau(x) ${sens > 0 ? 'à' : 'de'} ${cibleObj.nom} ? Stock actuel : ${cibleObj.stock}, nouveau stock : ${cibleObj.stock + sens * q}.`)) return;
       try {
-        await api('/regularisations', { method: 'POST', body: { cible: 'TERRAIN', prestataire_id: presta.id, delta: sens * q, motif: b.motif, cle: uuid() } });
+        const corps = isVille
+          ? { cible: 'VILLE', ville_id: cibleObj.id, delta: sens * q, motif: b.motif, cle: uuid() }
+          : { cible: 'TERRAIN', prestataire_id: cibleObj.id, delta: sens * q, motif: b.motif, cle: uuid() };
+        await api('/regularisations', { method: 'POST', body: corps });
         toast(`Stock ${sens > 0 ? 'augmenté' : 'diminué'} de ${q} poteau(x).`); fermer(); showPage(true); resolve();
       } catch (er) { dlg.querySelector('#ae').textContent = er.message; }
     };

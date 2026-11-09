@@ -84,9 +84,10 @@ function avertirDoublon(d, enregistrer) {
 }
 
 // ---------- Ajustement rapide du stock (+ ou −) : une régularisation simple, motif obligatoire, tracée dans l'historique ----------
-function ajusterStock(presta, sens) {
+function ajusterStock(entite, sens, cible = 'TERRAIN') {
   return new Promise((resolve, reject) => {
-    feuille(`<h2>${sens > 0 ? 'Ajouter' : 'Retirer'} des poteaux</h2><p class="m-note">${esc(presta.nom)} · stock actuel : <b>${presta.stock}</b></p>
+    const isVille = cible === 'VILLE';
+    feuille(`<h2>${sens > 0 ? 'Ajouter' : 'Retirer'} des poteaux</h2><p class="m-note">${esc(entite.nom)} · stock actuel : <b>${entite.stock}</b></p>
       <div class="m-champ"><label for="m-aq">Quantité ${sens > 0 ? 'à ajouter' : 'à retirer'}</label><input id="m-aq" type="number" inputmode="numeric" min="1" step="1"></div>
       <div class="m-champ"><label for="m-am">Motif (obligatoire)</label><input id="m-am" placeholder="Ex. inventaire physique, poteaux cassés…"></div>
       <p class="m-err" id="m-aerr" role="alert"></p>
@@ -98,7 +99,10 @@ function ajusterStock(presta, sens) {
         if (!motif) { p.querySelector('#m-aerr').textContent = 'Le motif est obligatoire.'; vibrer([30, 40, 30]); return; }
         const bt = p.querySelector('#m-aoui'); bt.disabled = true;
         try {
-          await C.api('/regularisations', { method: 'POST', body: { cible: 'TERRAIN', prestataire_id: presta.id, delta: sens * q, motif, cle: C.uuid() } });
+          const corps = isVille
+            ? { cible: 'VILLE', ville_id: entite.id, delta: sens * q, motif, cle: C.uuid() }
+            : { cible: 'TERRAIN', prestataire_id: entite.id, delta: sens * q, motif, cle: C.uuid() };
+          await C.api('/regularisations', { method: 'POST', body: corps });
           vibrer(40); C.toast(`Stock ${sens > 0 ? 'augmenté' : 'diminué'} de ${q} poteau(x).`); fermer(); afficher(true); resolve();
         } catch (er) { bt.disabled = false; p.querySelector('#m-aerr').textContent = er.message; vibrer([30, 40, 30]); }
       };
@@ -314,16 +318,22 @@ const VUES = {
   // Villes de l'intérieur : stock totalement séparé de celui des prestataires.
   async villes() {
     const [vs, d] = await Promise.all([C.api('/villes/stocks'), C.api('/dashboard')]);
-    const max = echelleMax(vs, d.seuils), tri = [...vs].sort((a, b) => a.stock - b.stock);
+    const max = echelleMax(vs, d.seuils), tri = [...vs].sort((a, b) => a.stock - b.stock), peutAjuster = droit('regul_terrain');
     return {
       titre: 'Villes de l\'intérieur',
       html: `<div class="m-actions">${droit('ravitaillement') ? `<button class="m-bouton pri" id="m-rv">${ico('truck')}Ravitailler</button>` : ''}${droit('implantation') ? `<button class="m-bouton" id="m-iv">${ico('pin')}Implanter</button>` : ''}${droit('implantation') ? `<button class="m-bouton" id="m-ix">${ico('file')}Import Excel</button>` : ''}</div>
-        <ul class="m-liste">${tri.map((v) => `<li><button class="m-ligne etat-${v.etat}"><span class="m-nom">${esc(v.nom)}</span><b class="m-val">${v.stock}</b>${jauge(v.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[v.etat]}</span></button><small class="m-sous">Aujourd'hui : ${v.implantes ?? 0} implanté${(v.implantes ?? 0) > 1 ? 's' : ''} · ${v.dossiers ?? 0} dossier${(v.dossiers ?? 0) > 1 ? 's' : ''} traité${(v.dossiers ?? 0) > 1 ? 's' : ''}</small></li>`).join('')}</ul>
+        <ul class="m-liste">${tri.map((v) => `<li><button class="m-ligne etat-${v.etat}"><span class="m-nom">${esc(v.nom)}</span><b class="m-val">${v.stock}</b>${jauge(v.stock, d.seuils, max)}<span class="m-etat etat-txt">${ETAT_TXT[v.etat]}</span></button><small class="m-sous">Aujourd'hui : ${v.implantes ?? 0} implanté${(v.implantes ?? 0) > 1 ? 's' : ''} · ${v.dossiers ?? 0} dossier${(v.dossiers ?? 0) > 1 ? 's' : ''} traité${(v.dossiers ?? 0) > 1 ? 's' : ''}</small>${peutAjuster ? `<div class="m-ajuste" style="margin-top:-2px;margin-bottom:12px"><button class="m-bouton" data-ajuste-ville="${v.id}" data-sens="-1">${ico('minus')}Retirer</button><button class="m-bouton" data-ajuste-ville="${v.id}" data-sens="1">${ico('plus')}Ajouter</button></div>` : ''}</li>`).join('')}</ul>
         ${vs.length ? '' : vide('Aucune ville enregistrée.')}`,
       lier(z) {
         z.querySelector('#m-rv')?.addEventListener('click', () => ouvrir('form', { type: 'ravitaillement_ville' }));
         z.querySelector('#m-iv')?.addEventListener('click', () => ouvrir('form', { type: 'implantation_ville' }));
         z.querySelector('#m-ix')?.addEventListener('click', () => ouvrir('import', { type: 'implantations', cible: 'villes' }));
+        if (peutAjuster) {
+          z.querySelectorAll('[data-ajuste-ville]').forEach((b) => (b.onclick = () => {
+            const v = vs.find((x) => String(x.id) === b.dataset.ajusteVille);
+            ajusterStock(v, Number(b.dataset.sens), 'VILLE').catch((er) => C.toast(er.message));
+          }));
+        }
       },
     };
   },
