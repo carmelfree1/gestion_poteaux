@@ -163,6 +163,10 @@ export async function openDb(url = 'memory:') {
   if (/^(memory:|pglite:)/.test(url)) {
     const { PGlite, types } = await import('@electric-sql/pglite');
     const dossier = url.startsWith('pglite:') ? url.slice(7) : 'memory://';
+    if (dossier !== 'memory://') {
+      const { mkdirSync } = await import('node:fs');
+      mkdirSync(dossier, { recursive: true });
+    }
     const pgl = new PGlite(dossier, { parsers: { [types.INT8]: lireInt, [types.NUMERIC]: lireNum, [types.TIMESTAMPTZ]: lireDate } });
     await pgl.waitReady;
     backend = pgl;
